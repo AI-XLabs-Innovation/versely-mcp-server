@@ -26,6 +26,9 @@ const len = (s) => [...(s ?? "")].length;
 
 check(/^[a-z0-9-]{1,64}$/.test(manifest.name ?? ""), "name: 1-64 lowercase letters, digits or dashes");
 check(/^\d+\.\d+\.\d+$/.test(manifest.version ?? ""), "version: semver x.y.z");
+const keywords = Array.isArray(manifest.keywords) ? manifest.keywords : [];
+check(keywords.length > 0 && keywords.length <= 25, `keywords: 1-25 (has ${keywords.length})`);
+check(keywords.every((k) => typeof k === "string" && k.trim().length > 0) && new Set(keywords.map((k) => String(k).toLowerCase())).size === keywords.length, "keywords: non-empty and unique");
 check(len(ui.displayName) > 0 && len(ui.displayName) <= 30, "displayName: 1-30 characters");
 check(!/\b(mcp|plugin)\b/i.test(ui.displayName ?? ""), "displayName: no MCP / Plugin suffix");
 check(len(ui.shortDescription) > 0 && len(ui.shortDescription) <= 30, "shortDescription: 1-30 characters");
