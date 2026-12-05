@@ -27,6 +27,7 @@ import { metaForMediaCard } from "../ui/templates.js";
 import { VerselyApiError } from "../errors.js";
 import { classifyStatus } from "./status.js";
 import { loadTrialStatus } from "./user.js";
+import { argWasGiven } from "../requestContext.js";
 
 // ─── Shared pieces ───────────────────────────────────────────────────────────
 
@@ -269,6 +270,16 @@ interface SwapQuote {
   minimum?: SwapFit;
 }
 
+/**
+ * A free ChatGPT account swaps on 50 plugin credits (2026-12-06): when the
+ * caller left resolution out, it gets 480p (about 6 credits a second, so up
+ * to about 8 s fits) instead of the schema's 720p default. One the caller
+ * named is kept. The advertised schema is unchanged.
+ */
+function resolutionFor(requested: string, freeAccount: boolean): string {
+  return freeAccount && !argWasGiven("resolution") ? "480p" : requested;
+}
+
 async function quote(
   ctx: ToolContext,
   args: { clip_id: string; type: "swap" | "moves"; resolution: string; quality: "lite" | "plus"; versions: number },
@@ -302,14 +313,17 @@ const versely_quote_swap = defineTool({
   }),
   handler: async (input, ctx) => {
     let balance: number | undefined;
+    let freeAccount = false;
     try {
       const status = await loadTrialStatus(ctx);
+      freeAccount = status.freeAccount;
       // A free ChatGPT account swaps on its free plugin credits (2026-12-06): quote
       // against those, so a short clip lists what they cover (480p, 4-8 s).
       balance = status.freeAccount ? status.remaining : status.credits;
     } catch {
       /* the price stands without the balance */
     }
+    input = { ...input, resolution: resolutionFor(input.resolution, freeAccount) as typeof input.resolution };
     let q: SwapQuote;
     try {
       q = await quote(ctx, input, balance);
@@ -455,6 +469,11 @@ const versely_swap_video = defineTool({
       if (!!s.image_url === !!s.avatar_id) {
         return errorResult(`Swap ${i + 1} needs exactly one of image_url or avatar_id. Nothing was charged.`);
       }
+    }
+    // The same resolution the quote used (resolutionFor), so the price matches.
+    if (!argWasGiven("resolution")) {
+      const freeAccount = await loadTrialStatus(ctx).then((s) => s.freeAccount, () => false);
+      input = { ...input, resolution: resolutionFor(input.resolution, freeAccount) as typeof input.resolution };
     }
     // Never charge a price the user did not see.
     let q: SwapQuote;

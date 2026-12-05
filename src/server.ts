@@ -421,7 +421,7 @@ export function buildServer(config: Config, client: VerselyClient, opts: ServerO
       const subject = subjectFromMeta(requestMeta);
       const ctx: ToolContext = { client, config, profile };
       const run = () =>
-        runWithCallContext({ profile, ...(subject ? { subject } : {}) }, async () => {
+        runWithCallContext({ profile, ...(subject ? { subject } : {}), givenArgs: Object.keys(args) }, async () => {
           try {
             // ToolResult.structuredContent flows through unchanged — the SDK's
             // CallToolResult schema accepts it natively, and MCP Apps-capable

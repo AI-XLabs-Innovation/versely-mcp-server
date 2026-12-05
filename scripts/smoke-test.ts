@@ -1660,6 +1660,14 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   const credits = JSON.parse(textOf(await call(chatgpt, "versely_get_credits", {}))) as Record<string, unknown>;
   assert("get_credits (openai) reports the plugin block", credits.free_account === true && credits.plugin_free_credits === 87 && credits.credits === 0, JSON.stringify(credits));
   assert("get_credits (openai) never shows trial / trial_offer", !("trial" in credits) && !("trial_offer" in credits));
+  // A free ChatGPT account swaps at 480p unless it names a resolution (2026-12-06).
+  await call(chatgpt, "versely_quote_swap", { clip_id: clipId });
+  const freeQuote = lastBody("/api/v1/remix/swap/quote");
+  assert("a free account's swap quote with no resolution is 480p, against its free credits", freeQuote.resolution === "480p" && freeQuote.fit_credits === 87, JSON.stringify(freeQuote));
+  await call(chatgpt, "versely_quote_swap", { clip_id: clipId, resolution: "720p" });
+  assert("a resolution the free account names is kept", lastBody("/api/v1/remix/swap/quote").resolution === "720p", JSON.stringify(lastBody("/api/v1/remix/swap/quote")));
+  await call(chatgpt, "versely_swap_video", { clip_id: clipId, swaps: [{ replaces: "person", image_url: "https://img.versely.studio/usr/user-smoke/me.png" }], confirm_credits: 1, rights_confirmed: true });
+  assert("a free account's swap with no resolution re-quotes at 480p too", lastBody("/api/v1/remix/swap/quote").resolution === "480p", JSON.stringify(lastBody("/api/v1/remix/swap/quote")));
   const fallback = JSON.parse(textOf(await call(chatgpt, "versely_find_models", {}))) as { on_free_trial: boolean; models: Array<{ name: string; free_trial: boolean }> };
   assert(
     "find_models for a free-trial ChatGPT user lists the free_trial models first",

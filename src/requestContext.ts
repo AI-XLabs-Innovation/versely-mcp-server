@@ -19,6 +19,12 @@ export interface CallContext {
    * X-Versely-OpenAI-Subject for the plugin allowance's once-per-person rule.
    */
   subject?: string;
+  /**
+   * The top-level arguments the caller actually sent, before schema defaults
+   * fill the rest in: lets a handler tell "left out" from "asked for the
+   * default" without changing the advertised schema.
+   */
+  givenArgs?: readonly string[];
 }
 
 const storage = new AsyncLocalStorage<CallContext>();
@@ -29,6 +35,11 @@ export function runWithCallContext<T>(ctx: CallContext, fn: () => T): T {
 
 export function currentCallContext(): CallContext | undefined {
   return storage.getStore();
+}
+
+/** True when this call's caller sent `name` itself (false outside a call or when unknown). */
+export function argWasGiven(name: string): boolean {
+  return currentCallContext()?.givenArgs?.includes(name) === true;
 }
 
 /** Longest subject accepted — mirrors the backend verifier's MAX_SUBJECT_LEN. */
