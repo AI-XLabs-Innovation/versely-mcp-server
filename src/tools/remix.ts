@@ -304,7 +304,9 @@ const versely_quote_swap = defineTool({
     let balance: number | undefined;
     try {
       const status = await loadTrialStatus(ctx);
-      balance = status.freeAccount ? undefined : status.credits;
+      // A free ChatGPT account swaps on its free plugin credits (2026-12-06): quote
+      // against those, so a short clip lists what they cover (480p, 4-8 s).
+      balance = status.freeAccount ? status.remaining : status.credits;
     } catch {
       /* the price stands without the balance */
     }
