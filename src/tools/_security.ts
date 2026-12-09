@@ -59,31 +59,60 @@ export const WWW_AUTHENTICATE_META = "mcp/www_authenticate";
  */
 export const OPENAI_MCP_PATH = "/mcp/openai";
 
+/**
+ * The address listed in Claude's connector directory. Everything that arrives
+ * on this path is served the claude profile (tools/_claude.ts), whoever it is.
+ */
+export const CLAUDE_MCP_PATH = "/mcp/claude";
+
+/** The directory endpoints: each serves one profile and names its own metadata. */
+export type DirectoryPath = typeof OPENAI_MCP_PATH | typeof CLAUDE_MCP_PATH;
+
+/** The directory endpoint a request path is, with or without a trailing slash. */
+export function directoryPathOf(path: string): DirectoryPath | undefined {
+  const p = path.replace(/\/+$/, "");
+  return p === OPENAI_MCP_PATH || p === CLAUDE_MCP_PATH ? p : undefined;
+}
+
 /** True for the plugin endpoint, with or without a trailing slash. */
 export function isOpenaiPath(path: string): boolean {
-  return path.replace(/\/+$/, "") === OPENAI_MCP_PATH;
+  return directoryPathOf(path) === OPENAI_MCP_PATH;
+}
+
+/** True for Claude's directory endpoint, with or without a trailing slash. */
+export function isClaudePath(path: string): boolean {
+  return directoryPathOf(path) === CLAUDE_MCP_PATH;
 }
 
 /**
- * The plugin endpoint's own resource identifier (RFC 9728 wants the metadata's
- * `resource` to be the URL the client connected to). The authorization server
- * accepts it next to the canonical one and still mints canonical-audience
- * tokens, so one token works on both paths.
+ * A directory endpoint's own resource identifier (RFC 9728 wants the
+ * metadata's `resource` to be the URL the client connected to). The
+ * authorization server accepts both directory endpoints next to the canonical
+ * resource and still mints canonical-audience tokens, so one token works on
+ * every path.
  */
+export function directoryResourceUrl(resourceUrl: string, endpoint: DirectoryPath): string {
+  return `${new URL(resourceUrl).origin}${endpoint}`;
+}
+
 export function openaiResourceUrl(resourceUrl: string): string {
-  return `${new URL(resourceUrl).origin}${OPENAI_MCP_PATH}`;
+  return directoryResourceUrl(resourceUrl, OPENAI_MCP_PATH);
+}
+
+export function claudeResourceUrl(resourceUrl: string): string {
+  return directoryResourceUrl(resourceUrl, CLAUDE_MCP_PATH);
 }
 
 /** Where the protected-resource metadata lives for a connection on this path. */
-export function resourceMetadataUrl(resourceUrl: string, openaiPath = false): string {
+export function resourceMetadataUrl(resourceUrl: string, endpoint?: DirectoryPath): string {
   const base = `${new URL(resourceUrl).origin}/.well-known/oauth-protected-resource`;
-  return openaiPath ? `${base}${OPENAI_MCP_PATH}` : base;
+  return endpoint ? `${base}${endpoint}` : base;
 }
 
 /** RFC 7235 challenge for a token the backend no longer accepts. */
-export function tokenChallenge(resourceUrl: string, openaiPath = false): string {
+export function tokenChallenge(resourceUrl: string, endpoint?: DirectoryPath): string {
   return (
-    `Bearer resource_metadata="${resourceMetadataUrl(resourceUrl, openaiPath)}", error="invalid_token", ` +
+    `Bearer resource_metadata="${resourceMetadataUrl(resourceUrl, endpoint)}", error="invalid_token", ` +
     `error_description="Your Versely sign-in has expired or was revoked. Sign in again to continue."`
   );
 }

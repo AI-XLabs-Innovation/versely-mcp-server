@@ -6,41 +6,50 @@
 //            the user connects, and read-only account details
 //            (see tools/_policy.ts). Free-trial accounts are limited to
 //            RunPod-served models by the backend.
+//   claude - Claude's connector directory (/mcp/claude): research, scripts,
+//            brands, posting and analytics, with no media generation and no
+//            billing changes (see tools/_claude.ts). Every claude tool is
+//            also an openai tool, so it is narrower than both other profiles.
 //
 // ChatGPT is identified by the signed `ck: "openai"` claim the backend puts in
 // the OAuth access tokens it issues to ChatGPT. That claim is sticky: a
-// ChatGPT token gets the openai profile whatever the request asks for. Any
-// other caller may RESTRICT itself to openai (?profile=openai or the
-// X-Versely-Profile header), which is how the plugin surface is tested with a
-// vsk_ key. Nothing can widen a profile.
+// ChatGPT token gets the openai profile whatever the request asks for, except
+// claude, which only narrows it further. Any other caller may RESTRICT itself
+// to openai or claude (?profile=, the X-Versely-Profile header, or the
+// directory endpoints themselves), which is how those surfaces are tested
+// with a vsk_ key. Nothing can widen a profile.
 
-export type Profile = "full" | "openai";
+export type Profile = "full" | "openai" | "claude";
 
-export const ALL_PROFILES: readonly Profile[] = ["full", "openai"];
+export const ALL_PROFILES: readonly Profile[] = ["full", "openai", "claude"];
 
 export function isProfile(value: unknown): value is Profile {
-  return value === "full" || value === "openai";
+  return value === "full" || value === "openai" || value === "claude";
 }
 
 /**
  * @param ck        the verified JWT's `ck` claim, when the bearer is one of
  *                  our OAuth tokens (never read from a header).
- * @param requested whatever the request asked for (query / header). Only ever
- *                  honoured to NARROW to "openai".
+ * @param requested whatever the request asked for (path / query / header).
+ *                  Only ever honoured to NARROW: to "claude" for anyone, to
+ *                  "openai" for a caller that would otherwise get "full".
  */
 export function resolveProfile(args: {
   ck?: string | null;
   requested?: string | readonly string[] | null;
 }): Profile {
+  const asked = (
+    Array.isArray(args.requested)
+      ? args.requested
+      : typeof args.requested === "string"
+        ? [args.requested]
+        : []
+  )
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim().toLowerCase());
+  if (asked.includes("claude")) return "claude";
   if (args.ck === "openai") return "openai";
-  const asked = Array.isArray(args.requested)
-    ? args.requested
-    : typeof args.requested === "string"
-      ? [args.requested]
-      : [];
-  if (asked.some((v) => typeof v === "string" && v.trim().toLowerCase() === "openai")) {
-    return "openai";
-  }
+  if (asked.includes("openai")) return "openai";
   return "full";
 }
 

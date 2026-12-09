@@ -15,10 +15,22 @@ import { buildServer, getDirectoryToolCount, getRegisteredToolCount, recentJobCh
 import { verifyAccessToken, looksLikeJwt } from "../oauth.js";
 import { resolveProfile, type Profile } from "../profiles.js";
 import { OPENAI_APPS_CHALLENGE_TOKEN } from "../openaiChallenge.js";
-import { OPENAI_MCP_PATH, isOpenaiPath, openaiResourceUrl, resourceMetadataUrl } from "../tools/_security.js";
+import {
+  CLAUDE_MCP_PATH,
+  OPENAI_MCP_PATH,
+  claudeResourceUrl,
+  directoryPathOf,
+  isClaudePath,
+  isOpenaiPath,
+  openaiResourceUrl,
+  resourceMetadataUrl,
+} from "../tools/_security.js";
 
-/** Both MCP endpoints: the general one and the directory plugin's (openai profile for everyone). */
-const MCP_PATHS = ["/mcp", OPENAI_MCP_PATH];
+/**
+ * The MCP endpoints: the general one, the ChatGPT plugin's (openai profile for
+ * everyone) and Claude's connector directory's (claude profile for everyone).
+ */
+const MCP_PATHS = ["/mcp", OPENAI_MCP_PATH, CLAUDE_MCP_PATH];
 
 const PROCESS_START_MS = Date.now();
 
@@ -128,14 +140,14 @@ function requestLogger(req: Request, res: Response, next: NextFunction): void {
 }
 
 /**
- * What the request asked for: the plugin endpoint itself, `?profile=` and/or
- * `X-Versely-Profile`. Only ever used to NARROW to the openai profile
- * (resolveProfile) — it can't widen a ChatGPT token's profile, whose `ck`
- * claim decides on its own.
+ * What the request asked for: a directory endpoint itself, `?profile=` and/or
+ * `X-Versely-Profile`. Only ever used to NARROW (resolveProfile) — it can't
+ * widen a ChatGPT token's profile, whose `ck` claim decides on its own.
  */
 function requestedProfile(req: Request): string[] {
   const out: string[] = [];
   if (isOpenaiPath(req.path)) out.push("openai");
+  if (isClaudePath(req.path)) out.push("claude");
   const q = req.query.profile;
   if (typeof q === "string") out.push(q);
   else if (Array.isArray(q)) for (const v of q) if (typeof v === "string") out.push(v);
@@ -149,10 +161,10 @@ function makeAuthMiddleware(config: Config) {
   // WWW-Authenticate header pointing clients at our protected-resource metadata
   // so they can discover the authorization server and start an OAuth flow.
   // mcp.versely.studio/.well-known/oauth-protected-resource is served below.
-  // The plugin endpoint names its own metadata document, whose `resource` is
+  // A directory endpoint names its own metadata document, whose `resource` is
   // that endpoint, so a client that compares the two finds them equal.
   const challengeFor = (req: Request) =>
-    `Bearer realm="versely-mcp", resource_metadata="${resourceMetadataUrl(config.resourceUrl, isOpenaiPath(req.path))}"`;
+    `Bearer realm="versely-mcp", resource_metadata="${resourceMetadataUrl(config.resourceUrl, directoryPathOf(req.path))}"`;
 
   return function requireBearer(req: AuthedRequest, res: Response, next: NextFunction): void {
     // Once the bearer is verified: decide the tool profile from the SIGNED
@@ -363,6 +375,7 @@ export async function startHttpServer(config: Config): Promise<void> {
       tools: getRegisteredToolCount(config, "full"),
       tools_openai: getRegisteredToolCount(config, "openai"),
       tools_chatgpt: getDirectoryToolCount(config),
+      tools_claude: getRegisteredToolCount(config, "claude"),
     });
   });
 
@@ -402,6 +415,11 @@ export async function startHttpServer(config: Config): Promise<void> {
     `/.well-known/oauth-protected-resource${OPENAI_MCP_PATH}`,
     protectedResourceMetadata(openaiResourceUrl(config.resourceUrl)),
   );
+  // Claude's directory endpoint's own document, the same way.
+  app.get(
+    `/.well-known/oauth-protected-resource${CLAUDE_MCP_PATH}`,
+    protectedResourceMetadata(claudeResourceUrl(config.resourceUrl)),
+  );
 
   app.get("/", (_req, res) => {
     res.json({
@@ -411,6 +429,7 @@ export async function startHttpServer(config: Config): Promise<void> {
       endpoints: {
         mcp: "POST /mcp (requires Authorization: Bearer <vsk_... or OAuth JWT>)",
         mcp_plugin: `POST ${OPENAI_MCP_PATH} (the ChatGPT and Codex plugin endpoint)`,
+        mcp_claude: `POST ${CLAUDE_MCP_PATH} (the endpoint in Claude's connector directory)`,
         health: "GET /healthz",
         oauth_protected_resource: "GET /.well-known/oauth-protected-resource",
       },
@@ -465,7 +484,7 @@ export async function startHttpServer(config: Config): Promise<void> {
     // harmlessly; auth is per-request either way.
     const serveOneShot = async (): Promise<void> => {
       const client = new VerselyClient(config, apiKey, { profile });
-      const server = buildServer(config, client, { profile, ownerKey, openaiPath: isOpenaiPath(req.path), directory });
+      const server = buildServer(config, client, { profile, ownerKey, endpoint: directoryPathOf(req.path), directory });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -525,7 +544,7 @@ export async function startHttpServer(config: Config): Promise<void> {
       // --- No session yet + initialize: mint one. ---------------------------
       if (isInitializeBody(req.body)) {
         const client = new VerselyClient(config, apiKey, { profile });
-        const server = buildServer(config, client, { profile, ownerKey, openaiPath: isOpenaiPath(req.path), directory });
+        const server = buildServer(config, client, { profile, ownerKey, endpoint: directoryPathOf(req.path), directory });
         const owner = sessionOwner(req);
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
@@ -766,6 +785,7 @@ export async function startHttpServer(config: Config): Promise<void> {
         tools: toolCounts.full,
         tools_openai: toolCounts.openai,
         tools_chatgpt: getDirectoryToolCount(config),
+        tools_claude: toolCounts.claude,
         version: SERVER_VERSION,
       });
       resolve();

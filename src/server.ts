@@ -13,7 +13,8 @@ import type { VerselyClient } from "./client.js";
 import { ToolRegistry } from "./tools/_registry.js";
 import { allToolDefinitions, registeredTools } from "./tools/index.js";
 import { errorResult, formatErr } from "./tools/_helpers.js";
-import { securitySchemesFor, tokenChallenge, WWW_AUTHENTICATE_META, type SecurityScheme } from "./tools/_security.js";
+import { securitySchemesFor, tokenChallenge, WWW_AUTHENTICATE_META, type DirectoryPath, type SecurityScheme } from "./tools/_security.js";
+import { CLAUDE_DESCRIPTIONS } from "./tools/_claude.js";
 import { VerselyApiError } from "./errors.js";
 import type { Tool, ToolContext, ToolResult } from "./tools/_types.js";
 import { assertPolicyCoverage, getToolPolicy, type ToolPolicy } from "./tools/_policy.js";
@@ -48,8 +49,8 @@ export interface ServerOptions {
    * share a result.
    */
   ownerKey: string;
-  /** The connection came in on the plugin endpoint (/mcp/openai): auth challenges name its own metadata. */
-  openaiPath?: boolean;
+  /** The connection came in on a directory endpoint (/mcp/openai, /mcp/claude): auth challenges name its own metadata. */
+  endpoint?: DirectoryPath;
   /**
    * Serve the ChatGPT directory catalog (tools/_directory.ts) instead of the
    * whole openai profile: the plugin endpoint and ChatGPT's own tokens.
@@ -284,7 +285,7 @@ function buildProfileTool(tool: Tool, profile: Profile, config: Config): Profile
     listed: {
       name: tool.name,
       title: policy.title,
-      description: variant?.description ?? tool.description,
+      description: variant?.description ?? (profile === "claude" ? CLAUDE_DESCRIPTIONS[tool.name] : undefined) ?? tool.description,
       inputSchema: schema as ListedTool["inputSchema"],
       annotations: { title: policy.title, ...annotations },
       securitySchemes: schemes,
@@ -347,6 +348,7 @@ export function validateServerSetup(config: Config): Record<Profile, number> {
   return {
     full: getRegisteredToolCount(config, "full"),
     openai: getRegisteredToolCount(config, "openai"),
+    claude: getRegisteredToolCount(config, "claude"),
   };
 }
 
@@ -373,6 +375,9 @@ export function buildServer(config: Config, client: VerselyClient, opts: ServerO
   // tool _meta.ui, ui:// resources) so hosts treat all tools as ordinary
   // non-interactive tools. See Config.disableAppsUi for why this exists.
   const appsUi = !config.disableAppsUi;
+  // The `ui://` resources this profile serves (none on Claude's directory
+  // endpoint): the extension is declared only where there is a UI to fetch.
+  const resources = uiResourcesFor({ profile, cardV2: config.cardV2Profiles.has(profile) });
   const instructions = serverInstructions(profile, directory !== null);
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION, title: SERVER_TITLE },
@@ -380,7 +385,7 @@ export function buildServer(config: Config, client: VerselyClient, opts: ServerO
       capabilities: {
         tools: {},
         resources: {},
-        ...(appsUi
+        ...(appsUi && resources.length > 0
           ? {
               extensions: {
                 "io.modelcontextprotocol/ui": {
@@ -428,7 +433,7 @@ export function buildServer(config: Config, client: VerselyClient, opts: ServerO
             // hosts hydrate the linked ui:// iframe with that payload.
             return await entry.handler(parsed.data, ctx);
           } catch (err) {
-            if (err instanceof VerselyApiError && err.status === 401) challenge = tokenChallenge(config.resourceUrl, opts.openaiPath === true);
+            if (err instanceof VerselyApiError && err.status === 401) challenge = tokenChallenge(config.resourceUrl, opts.endpoint);
             return errorResult(formatErr(err));
           }
         });
@@ -488,8 +493,8 @@ export function buildServer(config: Config, client: VerselyClient, opts: ServerO
   // resources/list during initialization, then resources/read on the URI
   // declared in a tool's `_meta.ui.resourceUri`. The resource's own _meta
   // carries `ui.csp` (and, for the openai profile, `ui.domain` +
-  // `ui.prefersBorder`) per spec.
-  const resources = uiResourcesFor({ profile, cardV2: config.cardV2Profiles.has(profile) });
+  // `ui.prefersBorder`) per spec. (`resources` is built above, with the
+  // capability.)
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: (appsUi ? resources : []).map((r) => ({

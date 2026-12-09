@@ -6,7 +6,8 @@
 //   - class        read | create | edit | delete | publish, which fixes the MCP
 //                  annotations (readOnly / destructive / openWorld / idempotent)
 //   - profiles     which tool profiles list it (see profiles.ts). "full" lists
-//                  everything; "openai" is the curated ChatGPT-plugin set
+//                  everything; "openai" is the curated ChatGPT-plugin set;
+//                  "claude" comes from tools/_claude.ts, not from these rows
 //   - inv          ChatGPT's "invoking… / invoked" status strings (<= 64 chars,
 //                  openai only)
 //   - why          the plain-text justification for each hint. OpenAI's plugin
@@ -28,6 +29,7 @@
 // against the free-trial rule first (see server.ts, openai profile shaping).
 
 import type { Profile } from "../profiles.js";
+import { CLAUDE_DESCRIPTIONS, CLAUDE_TOOLS } from "./_claude.js";
 
 export type ToolClass = "read" | "create" | "edit" | "delete" | "publish";
 
@@ -1417,7 +1419,11 @@ function buildPolicy(name: string, r: Row): ToolPolicy {
     name,
     title: r.title,
     class: r.cls,
-    profiles: r.openai ? ["full", "openai"] : ["full"],
+    profiles: [
+      "full",
+      ...(r.openai ? (["openai"] as const) : []),
+      ...(CLAUDE_TOOLS.has(name) ? (["claude"] as const) : []),
+    ],
     annotations: { ...CLASS_HINTS[r.cls], ...(r.hints ?? {}) },
     justifications,
     ...(r.inv ? { invoking: r.inv[0], invoked: r.inv[1] } : {}),
@@ -1438,14 +1444,24 @@ export function toolInProfile(name: string, profile: Profile): boolean {
 
 /**
  * Startup guard. Throws when a defined tool has no policy row, when a row names
- * no tool (a typo would otherwise silently drop a tool from the plugin), or
- * when an openai row is missing — or overruns — its invocation strings.
+ * no tool (a typo would otherwise silently drop a tool from the plugin), when
+ * an openai row is missing — or overruns — its invocation strings, or when a
+ * Claude directory tool (tools/_claude.ts) is unknown or not also an openai
+ * tool (the claude profile must stay narrower than openai: see profiles.ts).
  */
 export function assertPolicyCoverage(definedToolNames: readonly string[]): void {
   const defined = new Set(definedToolNames);
   const problems: string[] = [];
   for (const name of definedToolNames) {
     if (!TOOL_POLICY[name]) problems.push(`${name}: no row in tools/_policy.ts`);
+  }
+  for (const name of CLAUDE_TOOLS) {
+    const p = TOOL_POLICY[name];
+    if (!p) problems.push(`${name}: in tools/_claude.ts but has no policy row`);
+    else if (!p.profiles.includes("openai")) problems.push(`${name}: a claude tool must also be an openai tool`);
+  }
+  for (const name of Object.keys(CLAUDE_DESCRIPTIONS)) {
+    if (!CLAUDE_TOOLS.has(name)) problems.push(`${name}: a Claude description for a tool not in CLAUDE_TOOLS`);
   }
   for (const [name, p] of Object.entries(TOOL_POLICY)) {
     if (!defined.has(name)) problems.push(`${name}: policy row for a tool that does not exist`);

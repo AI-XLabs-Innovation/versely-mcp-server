@@ -34,6 +34,8 @@ There are two ways to authenticate:
 
 The connector is then available in every chat (toggle it from the tools menu). Media results show up as inline cards that update themselves while a job runs.
 
+`https://mcp.versely.studio/mcp/claude` is the address for Claude's connector directory. It serves research, scripts, brands, posting and analytics, without the image, video and audio tools (Anthropic's directory doesn't list AI media generation). For the whole studio, add the custom connector with `/mcp` as above.
+
 ### ChatGPT
 
 Until the Versely plugin is listed in ChatGPT's directory, you can add it in **developer mode** (available on paid ChatGPT plans):
@@ -210,6 +212,7 @@ You should get a JSON-RPC response listing the available tools.
 | `authentication failed` (from a tool) | Versely rejected the connection's credentials | Reconnect, or create a fresh API key. |
 | `Not enough Versely credits for this` | The job costs more than your balance | Ask for your balance (`versely_get_credits`). |
 | `Unknown tool` in ChatGPT | That tool isn't part of the ChatGPT plugin (billing, checkout and subscription changes) | Manage billing at app.versely.studio/settings, or use claude.ai, Claude Code or an API-key client. |
+| `Unknown tool` in Claude, or no generation tools | Versely was added from Claude's connector directory (`/mcp/claude`), which leaves out media generation and billing | Add a custom connector with `https://mcp.versely.studio/mcp` for every tool. |
 | A long video "times out" | The job keeps running after the chat moves on | The inline card updates by itself; or ask for the job's status later. Don't resubmit — that starts (and charges for) a second job. |
 | Connection refused / timeout | Wrong URL, or a firewall blocks `mcp.versely.studio` | Curl the URL directly to confirm reachability. |
 
@@ -221,7 +224,7 @@ If a problem isn't listed, file an issue with: client name + version, redacted c
 
 | Client | Min version | Notes |
 |---|---|---|
-| claude.ai | current | Settings → Connectors → custom connector (OAuth) |
+| claude.ai | current | Settings → Connectors → custom connector (OAuth); `/mcp/claude` for the directory's tool set |
 | ChatGPT | developer mode | OAuth; the plugin tool set |
 | Claude Desktop | Dec 2024 release | Connectors screen, or `mcp-remote` in the config file |
 | Claude Code | 1.0+ | `claude mcp add --transport http <name> <url>` |

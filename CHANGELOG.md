@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added — An endpoint for Claude's connector directory, `/mcp/claude` (2026-12-10)
+
+Anthropic's connector directory does not list software that uses AI models to generate images, video or audio, and each listing confirms that its server moves no money. Most of Versely is media generation, so the directory gets its own address with the rest of the product.
+
+- **`claude` profile** (`src/tools/_claude.ts`): 50 tools. Research (the viral-post library, trending sounds, public posts, post breakdowns, the hook library and saved hooks), scripts the user films themselves and their voice profile, brands, posting to the user's own connected accounts and the posting plan, post analytics, and the account and library reads (`versely_upload_media` and `versely_delete_generation` included). Nothing makes, edits or restyles media, and nothing changes a plan, opens a checkout or takes a payment.
+- Every `claude` tool is also an `openai` tool, so `claude` is the narrowest profile: whatever arrives on `/mcp/claude`, or asks for `?profile=claude` / `X-Versely-Profile: claude`, gets it, a ChatGPT token included. The startup check refuses a `claude` tool that isn't an `openai` tool, or a Claude description for a tool that isn't served there.
+- Seven descriptions read differently on that endpoint (`CLAUDE_DESCRIPTIONS`), so none sends Claude to a tool it can't call: the library, uploads, inspiration, trending sounds, the hook library and brand reading.
+- **Sign-in**: `/.well-known/oauth-protected-resource/mcp/claude` names `https://mcp.versely.studio/mcp/claude` as its resource, and a refused token on that path points there. The backend's authorization server must accept that resource (content-creation-backend, the same change made for `/mcp/openai`): deploy it first.
+- The duplicate-call guard covers the `claude` profile too (`MCP_DEDUPE_PROFILES` now defaults to `openai,claude`): a retried publish is not posted twice, and a retried script or breakdown is not charged twice.
+- No inline cards there. The MCP Apps extension is now declared only by a profile that serves a `ui://` resource, so `/mcp/claude` declares none; `full` and `openai` are unchanged.
+- `/healthz` reports `tools_claude`, and `GET /` lists the endpoint. The smoke test pins the 50 names and checks the endpoint's metadata, challenge, refusals, wording, results, guard and session binding.
+
 ### Changed — ChatGPT gets an 80-tool directory catalog (2026-11-14)
 
 OpenAI's plugin portal could not scan the 209-tool `openai` profile: it read the list three times (200 each time) and reported "The latest scan did not complete". The cause is size. The definitions were 56k tokens (name + description + input schema); a 39-tool, 13.8k-token list scanned at once. OpenAI support's stated ceiling is 16k tokens for all tools combined.

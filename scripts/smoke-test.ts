@@ -193,6 +193,64 @@ const CHATGPT_TOOLS = [
 // 58,000 characters is about 14.5k tokens.
 const CHATGPT_CATALOG_MAX_CHARS = 58_000;
 
+// Claude's connector directory (src/tools/_claude.ts): research, scripts,
+// brands, posting and analytics on /mcp/claude, with no media generation and
+// no billing changes. Pinned here: adding a tool lists it in Claude's
+// directory without a new review.
+const CLAUDE_TOOLS = [
+  "versely_get_me",
+  "versely_get_credits",
+  "versely_get_subscription",
+  "versely_list_credit_history",
+  "versely_list_purchases",
+  "versely_list_user_media",
+  "versely_delete_generation",
+  "versely_upload_media",
+  "versely_list_inspiration_niches",
+  "versely_find_inspiration",
+  "versely_get_inspiration_post",
+  "versely_list_trending_sounds",
+  "versely_search_social_posts",
+  "versely_get_social_post_info",
+  "versely_analyze_post",
+  "versely_get_post_analysis",
+  "versely_list_post_analyses",
+  "versely_list_hook_library",
+  "versely_save_hook",
+  "versely_list_saved_hooks",
+  "versely_unsave_hook",
+  "versely_write_script",
+  "versely_get_script",
+  "versely_list_scripts",
+  "versely_update_script",
+  "versely_delete_script",
+  "versely_get_voice_profile",
+  "versely_build_voice_profile",
+  "versely_delete_voice_profile",
+  "versely_analyze_brand",
+  "versely_list_brands",
+  "versely_get_brand",
+  "versely_update_brand",
+  "versely_set_default_brand",
+  "versely_archive_brand",
+  "versely_get_social_auth_url",
+  "versely_list_social_accounts",
+  "versely_refresh_social_accounts",
+  "versely_disconnect_social_account",
+  "versely_preview_post",
+  "versely_publish_post",
+  "versely_list_posts",
+  "versely_get_post",
+  "versely_update_post",
+  "versely_delete_post",
+  "versely_get_posting_plan",
+  "versely_get_social_analytics_overview",
+  "versely_get_post_analytics",
+  "versely_refresh_post_analytics",
+  "versely_get_post_analytics_history",
+];
+const CLAUDE_URL = `${BASE_URL}/mcp/claude`;
+
 const failures: string[] = [];
 function assert(name: string, cond: boolean, detail?: string): void {
   if (cond) {
@@ -307,11 +365,13 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   assert("health reports tools count", typeof health.tools === "number" && (health.tools as number) >= 50);
   assert("health reports the openai tool count", health.tools_openai === OPENAI_TOOLS.length, `got ${String(health.tools_openai)}`);
   assert("health reports the ChatGPT directory tool count", health.tools_chatgpt === CHATGPT_TOOLS.length, `got ${String(health.tools_chatgpt)}`);
+  assert("health reports the Claude directory tool count", health.tools_claude === CLAUDE_TOOLS.length, `got ${String(health.tools_claude)}`);
 
   const rootRes = await fetch(`${BASE_URL}/`);
   const root = (await rootRes.json()) as Record<string, unknown>;
   assert("GET / returns 200", rootRes.status === 200);
   assert("GET / links the public repo", root.docs === "https://github.com/AI-XLabs-Innovation/versely-mcp-server");
+  assert("GET / lists Claude's endpoint", typeof (root.endpoints as Record<string, unknown> | undefined)?.mcp_claude === "string");
 
   const prm = await fetch(`${BASE_URL}/.well-known/oauth-protected-resource`);
   const prmAlias = await fetch(`${BASE_URL}/.well-known/oauth-protected-resource/mcp`);
@@ -322,6 +382,13 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   assert(
     "resource_documentation points at the public repo",
     prmJson.resource_documentation === "https://github.com/AI-XLabs-Innovation/versely-mcp-server",
+  );
+  const prmClaude = (await (await fetch(`${BASE_URL}/.well-known/oauth-protected-resource/mcp/claude`)).json()) as Record<string, unknown>;
+  assert(
+    "Claude's endpoint has its own protected-resource metadata, same authorization server",
+    prmClaude.resource === "https://mcp.versely.studio/mcp/claude" &&
+      JSON.stringify(prmClaude.authorization_servers) === JSON.stringify(prmJson.authorization_servers),
+    JSON.stringify(prmClaude),
   );
 
   const challenge = await fetch(`${BASE_URL}/.well-known/openai-apps-challenge`);
@@ -349,6 +416,13 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   assert("POST /mcp with non-Bearer auth → 401", badAuth.status === 401);
   const badToken = await fetch(MCP_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer not_a_vsk_key" }, body: "{}" });
   assert("POST /mcp with malformed vsk_ → 401", badToken.status === 401);
+  const claudeNoAuth = await fetch(CLAUDE_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert(
+    "POST /mcp/claude without auth → 401 naming its own metadata",
+    claudeNoAuth.status === 401 &&
+      (claudeNoAuth.headers.get("www-authenticate") ?? "").includes('resource_metadata="https://mcp.versely.studio/.well-known/oauth-protected-resource/mcp/claude"'),
+    claudeNoAuth.headers.get("www-authenticate") ?? "",
+  );
 
   // GET /mcp is the streamable-http standalone SSE stream. claude.ai treats a
   // 405 here as a fatal capability failure (anthropics/claude-code#78193), so
@@ -369,6 +443,7 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   assert("SDK client connects (initialize succeeds)", true);
   assert("server title is Versely", full.getServerVersion()?.title === "Versely");
   assert("full profile has no server instructions", !full.getInstructions());
+  assert("full profile declares the MCP Apps extension", !!(full.getServerCapabilities()?.extensions as Record<string, unknown> | undefined)?.["io.modelcontextprotocol/ui"]);
 
   const fullTools = (await full.listTools()).tools as AnyTool[];
   const names = fullTools.map((t) => t.name);
@@ -469,7 +544,7 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
 
   // Proxy signature on every backend request (contract 2).
   assert("every backend request carries a valid X-Versely-Proxy", backend.requests.length > 0 && backend.requests.every((r) => r.proxy.valid), `${backend.requests.filter((r) => !r.proxy.valid).length} invalid`);
-  assert("every backend request says which profile sent it", backend.requests.every((r) => r.headers["x-versely-client-profile"] === "full" || r.headers["x-versely-client-profile"] === "openai"));
+  assert("every backend request says which profile sent it", backend.requests.every((r) => ["full", "openai", "claude"].includes(r.headers["x-versely-client-profile"] ?? "")));
   const vector = signMcpProxy(mcpProxyKeyFromSecret("test-secret-that-is-at-least-32-characters-long"), 1790000000, "user-123");
   assert("proxy signature matches the contract test vector", vector === "v1.1790000000.59736b83d701b50cad119626f6a71c5368a53bb9141c6570735666890644a000", vector);
   assert("POSTs carry an Idempotency-Key", backend.requests.filter((r) => r.method === "POST").every((r) => /^[0-9a-f-]{36}$/.test(r.headers["idempotency-key"] ?? "")));
@@ -1635,6 +1710,108 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   const pluginWrongMethod = await fetch(PLUGIN_URL, { method: "PUT", headers: { Authorization: `Bearer ${TOKEN}` } });
   assert("PUT /mcp/openai → 405", pluginWrongMethod.status === 405);
 
+  // ─── claude profile: the endpoint in Claude's connector directory ─────────
+  const clFirstRequest = backend.requests.length;
+  const claude = await connect(CLAUDE_URL, TOKEN);
+  assert("Claude's endpoint has no server instructions", !claude.getInstructions());
+  assert("Claude's endpoint declares no MCP Apps extension", claude.getServerCapabilities()?.extensions === undefined, JSON.stringify(claude.getServerCapabilities()));
+  const clTools = (await claude.listTools()).tools as AnyTool[];
+  const clNames = clTools.map((t) => t.name).sort();
+  const clExpected = [...CLAUDE_TOOLS].sort();
+  assert(
+    `Claude's endpoint lists exactly the ${CLAUDE_TOOLS.length} directory tools`,
+    JSON.stringify(clNames) === JSON.stringify(clExpected),
+    `extra: ${clNames.filter((n) => !clExpected.includes(n)).join(", ")} missing: ${clExpected.filter((n) => !clNames.includes(n)).join(", ")}`,
+  );
+  assert("every Claude tool is also a ChatGPT plugin tool", CLAUDE_TOOLS.every((n) => OPENAI_TOOLS.includes(n)));
+  const mediaOrMoney = clNames.filter((n) =>
+    /^versely_(generate|regenerate|extend_music|upscale|remove_background|colorize|audio_isolation|create_dub|swap_video|create_music_video|apply_photo_look|caption_video|add_(auto_|timestamped_)?captions|create_ugc_ads|film_drama|create_hook|reuse_hooks|test_ai_creator|make_ai_creator|create_checkout|change_plan|cancel_subscription|pause_subscription|resume_subscription|skip_trial)/.test(n),
+  );
+  assert("Claude's endpoint serves no tool that makes media or moves money", mediaOrMoney.length === 0, mediaOrMoney.join(", "));
+  assert("every Claude tool has a title and the 3 hints", clTools.every(hintsOk));
+  assert(
+    "Claude tools carry no ChatGPT strings and open no UI",
+    clTools.every((t) => !t._meta || (!("openai/toolInvocation/invoking" in t._meta) && !("ui" in t._meta))),
+  );
+  const clAllowed = new Set(CLAUDE_TOOLS);
+  const clStrays: string[] = [];
+  for (const t of clTools) {
+    for (const d of descriptionsOf(t)) {
+      for (const m of d.match(/versely_[a-z0-9_]+/g) ?? []) if (!clAllowed.has(m)) clStrays.push(`${t.name} → ${m}`);
+    }
+  }
+  assert("no Claude description names a tool outside its endpoint", clStrays.length === 0, clStrays.join("; "));
+  assert(
+    "Claude's paid and publishing tools take confirm_repeat",
+    ["versely_publish_post", "versely_write_script", "versely_analyze_post"].every((n) => "confirm_repeat" in (byName(clTools, n)?.inputSchema.properties ?? {})),
+  );
+  assert("Claude's endpoint lists no UI resources", (await claude.listResources()).resources.length === 0);
+  for (const name of ["versely_generate_video", "versely_create_checkout_link", "versely_get_task_status"]) {
+    const refused = await call(claude, name, {});
+    assert(`Claude's endpoint refuses ${name}`, refused.isError === true && textOf(refused).includes("Unknown tool"), textOf(refused));
+  }
+
+  // What the tools answer must not send Claude to a tool it can't call.
+  const clCalls: Array<[string, Record<string, unknown>]> = [
+    ["versely_get_me", {}],
+    ["versely_get_credits", {}],
+    ["versely_get_subscription", {}],
+    ["versely_find_inspiration", { niche: "fitness" }],
+    ["versely_analyze_post", { url: "https://www.tiktok.com/@b/video/7" }],
+    ["versely_write_script", { source_url: "https://www.instagram.com/reel/CLAUDE1/", length_seconds: 30 }],
+    ["versely_get_voice_profile", {}],
+    ["versely_list_social_accounts", {}],
+    ["versely_get_posting_plan", {}],
+    ["versely_get_social_analytics_overview", {}],
+    ["versely_get_social_auth_url", { platform: "twitter" }],
+  ];
+  const clResultStrays = new Set<string>();
+  for (const [name, args] of clCalls) {
+    const r = await call(claude, name, args);
+    for (const m of JSON.stringify(r).match(/versely_[a-z0-9_]+/g) ?? []) if (!clAllowed.has(m)) clResultStrays.add(`${name} → ${m}`);
+  }
+  assert("Claude tool results name no tool outside the endpoint", clResultStrays.size === 0, [...clResultStrays].join("; "));
+
+  const clPubArgs = { caption: "claude smoke post", account_ids: ["acct-db-1"], media_urls: ["https://videos.versely.studio/out/a.mp4"] };
+  const clPub1 = await call(claude, "versely_publish_post", clPubArgs);
+  const clBefore = backend.count((r) => r.method === "POST" && r.path === "/api/v1/social/posts");
+  const clPub2 = await call(claude, "versely_publish_post", clPubArgs);
+  const clAfter = backend.count((r) => r.method === "POST" && r.path === "/api/v1/social/posts");
+  assert(
+    "publish_post works on Claude's endpoint, and a re-sent one is not posted twice",
+    clPub1.isError !== true && clAfter === clBefore && textOf(clPub2).includes("confirm_repeat"),
+    `posts ${clBefore} -> ${clAfter}: ${textOf(clPub1).slice(0, 200)}`,
+  );
+  const clRequests = backend.requests.slice(clFirstRequest);
+  assert(
+    "Claude's endpoint tells the backend it is the claude profile",
+    clRequests.length > 0 && clRequests.every((r) => r.headers["x-versely-client-profile"] === "claude"),
+    [...new Set(clRequests.map((r) => r.headers["x-versely-client-profile"]))].join(", "),
+  );
+  await claude.close();
+
+  for (const [label, url] of [
+    ["?profile=claude narrows /mcp to the Claude tools", `${MCP_URL}?profile=claude`],
+    ["?profile=openai can't widen /mcp/claude", `${CLAUDE_URL}?profile=openai`],
+    ["a trailing slash on /mcp/claude/ does not widen the catalog", `${CLAUDE_URL}/`],
+  ] as const) {
+    const c = await connect(url, TOKEN);
+    const n = ((await c.listTools()).tools as AnyTool[]).map((t) => t.name);
+    assert(label, n.length === CLAUDE_TOOLS.length && n.every((x) => CLAUDE_TOOLS.includes(x)), `${n.length} tools`);
+    await c.close();
+  }
+  const claudeRevoked = await connect(CLAUDE_URL, "vsk_revoked_smoke_token_value");
+  const claudeRefused = (await claudeRevoked.callTool({ name: "versely_get_credits", arguments: {} })) as { isError?: boolean; _meta?: Record<string, unknown> };
+  const claudeChallenge = claudeRefused._meta?.["mcp/www_authenticate"] as string[] | undefined;
+  assert(
+    "a refused token on /mcp/claude names that endpoint's metadata",
+    claudeRefused.isError === true && (claudeChallenge?.[0] ?? "").startsWith('Bearer resource_metadata="https://mcp.versely.studio/.well-known/oauth-protected-resource/mcp/claude", error="invalid_token"'),
+    JSON.stringify(claudeRefused._meta),
+  );
+  await claudeRevoked.close();
+  const claudeWrongMethod = await fetch(CLAUDE_URL, { method: "PUT", headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert("PUT /mcp/claude → 405", claudeWrongMethod.status === 405);
+
   // ─── session/profile binding ───────────────────────────────────────────────
   const init = await fetch(`${MCP_URL}?profile=openai`, {
     method: "POST",
@@ -1648,6 +1825,18 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
   });
   assert("an openai session refuses a request without the profile (403)", !!sid && mismatch.status === 403, `sid=${sid} status=${mismatch.status}`);
+  const clInit = await fetch(CLAUDE_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "raw", version: "0" } } }),
+  });
+  const clSid = clInit.headers.get("mcp-session-id") ?? "";
+  const clMismatch = await fetch(MCP_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Session-Id": clSid, "MCP-Protocol-Version": "2025-06-18" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+  });
+  assert("a Claude-endpoint session can't be reused on /mcp (403)", !!clSid && clMismatch.status === 403, `sid=${clSid} status=${clMismatch.status}`);
 
   // ─── ChatGPT OAuth token: ck:"openai" is sticky ───────────────────────────
   // The plugin catalog is switched off first so this client (cached under the
@@ -1695,6 +1884,17 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
     `got ${codexNames.length}`,
   );
 
+  // Claude's directory endpoint narrows every token, a ChatGPT one included.
+  for (const [label, jwtClaims] of [
+    ["a ck:\"openai\" JWT on /mcp/claude is narrowed to the Claude tools", { ck: "openai" }],
+    ["an OAuth JWT without ck gets the Claude tools on /mcp/claude", {}],
+  ] as const) {
+    const c = await connect(CLAUDE_URL, mintJwt(backend.url, jwtClaims));
+    const n = ((await c.listTools()).tools as AnyTool[]).map((t) => t.name);
+    assert(label, n.length === CLAUDE_TOOLS.length && n.every((x) => CLAUDE_TOOLS.includes(x)), `${n.length} tools`);
+    await c.close();
+  }
+
   await Promise.all([full.close(), openai.close(), chatgpt.close(), plainJwt.close(), codexJwt.close()]);
   void proc;
 }
@@ -1741,7 +1941,7 @@ async function main(): Promise<void> {
       // Keep the server from fetching preview bytes from the real CDN.
       VERSELY_INLINE_IMAGE_PREVIEW: "false",
       MCP_ENABLE_DEBUG_TOOLS: "",
-      MCP_DEDUPE_PROFILES: "openai",
+      MCP_DEDUPE_PROFILES: "openai,claude",
       MCP_CARD_V2_PROFILES: "openai",
       // The upload tool fetches from the fake backend on 127.0.0.1; its
       // address guard is checked in-process instead (see "Uploads").

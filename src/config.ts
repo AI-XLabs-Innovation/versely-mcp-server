@@ -114,7 +114,9 @@ export function loadConfig(): Config {
     disableAppsUi: parseBool("MCP_DISABLE_APPS_UI"),
     enableDebugTools: parseBool("MCP_ENABLE_DEBUG_TOOLS"),
     adminToken: rawAdminToken && rawAdminToken.length >= 32 ? rawAdminToken : null,
-    dedupeProfiles: parseProfileList(process.env.MCP_DEDUPE_PROFILES, ["openai"]),
+    // Claude's directory endpoint gets the guard too: a retried publish would
+    // post twice, publicly, and a retried script or breakdown charges twice.
+    dedupeProfiles: parseProfileList(process.env.MCP_DEDUPE_PROFILES, ["openai", "claude"]),
     cardV2Profiles: parseProfileList(process.env.MCP_CARD_V2_PROFILES, ["openai"]),
   };
   return cached;

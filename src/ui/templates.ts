@@ -1714,6 +1714,8 @@ const PICKER_CSP = {
 
 /** The ui:// resources a server for this profile lists and serves. */
 export function uiResourcesFor(opts: UiResourceOptions): UiResourceEntry[] {
+  // No tool on Claude's directory endpoint opens the media card or the picker.
+  if (opts.profile === "claude") return [];
   const openai = opts.profile === "openai";
   return [
     {
