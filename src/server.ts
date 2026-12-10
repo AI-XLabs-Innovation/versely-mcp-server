@@ -14,7 +14,7 @@ import { ToolRegistry } from "./tools/_registry.js";
 import { allToolDefinitions, registeredTools } from "./tools/index.js";
 import { errorResult, formatErr } from "./tools/_helpers.js";
 import { securitySchemesFor, tokenChallenge, WWW_AUTHENTICATE_META, type DirectoryPath, type SecurityScheme } from "./tools/_security.js";
-import { CLAUDE_DESCRIPTIONS } from "./tools/_claude.js";
+import { CLAUDE_DESCRIPTIONS, CLAUDE_ENUM_LIMITS } from "./tools/_claude.js";
 import { VerselyApiError } from "./errors.js";
 import type { Tool, ToolContext, ToolResult } from "./tools/_types.js";
 import { assertPolicyCoverage, getToolPolicy, type ToolPolicy } from "./tools/_policy.js";
@@ -26,6 +26,7 @@ import {
   applyParamDescriptions,
   dropDeprecatedProperties,
   acceptsLinks,
+  narrowEnumInputs,
   hideProperties,
   injectConfirmRepeat,
   omitKeys,
@@ -176,8 +177,8 @@ interface ListedTool {
   description: string;
   inputSchema: { type: "object"; [k: string]: unknown };
   annotations: Json;
-  /** Per-tool auth (tools/_security.ts), mirrored under `_meta` for older clients. */
-  securitySchemes: SecurityScheme[];
+  /** Per-tool auth (tools/_security.ts), mirrored under `_meta` for older clients. Not sent on /mcp/claude. */
+  securitySchemes?: SecurityScheme[];
   _meta?: Json;
 }
 
@@ -213,7 +214,9 @@ function buildProfileTool(tool: Tool, profile: Profile, config: Config): Profile
   if (variant?.inputSchema && !variant.handler) {
     throw new Error(`${tool.name}: the openai variant replaces the input schema but not the handler`);
   }
-  const inputSchema = variant?.inputSchema ?? tool.inputSchema;
+  const limits = profile === "claude" ? CLAUDE_ENUM_LIMITS[tool.name] : undefined;
+  const baseSchema = variant?.inputSchema ?? tool.inputSchema;
+  const inputSchema = limits ? narrowEnumInputs(baseSchema, limits, tool.name) : baseSchema;
   const handler = variant?.handler ?? tool.handler;
 
   const schema = zodToJsonSchema(inputSchema, {
@@ -270,7 +273,10 @@ function buildProfileTool(tool: Tool, profile: Profile, config: Config): Profile
     meta["openai/widgetAccessible"] = true;
   }
 
-  const schemes = securitySchemesFor(tool.name, policy.class);
+  // securitySchemes is OpenAI's per-tool auth field. Claude doesn't read it, and
+  // on /mcp/claude its scopes (e.g. generate for a paid tool) would not be the
+  // ones that endpoint is granted, so it isn't sent there.
+  const schemes = profile === "claude" ? undefined : securitySchemesFor(tool.name, policy.class);
   // A tool that takes a link reaches whatever address the caller passes.
   const annotations = acceptsLinks(schema) ? { ...policy.annotations, openWorldHint: true } : policy.annotations;
 
@@ -288,8 +294,8 @@ function buildProfileTool(tool: Tool, profile: Profile, config: Config): Profile
       description: variant?.description ?? (profile === "claude" ? CLAUDE_DESCRIPTIONS[tool.name] : undefined) ?? tool.description,
       inputSchema: schema as ListedTool["inputSchema"],
       annotations: { title: policy.title, ...annotations },
-      securitySchemes: schemes,
-      _meta: { ...meta, securitySchemes: schemes },
+      ...(schemes ? { securitySchemes: schemes } : {}),
+      _meta: { ...meta, ...(schemes ? { securitySchemes: schemes } : {}) },
     },
   };
 }

@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Claude's endpoint asks only for the permissions its tools use (2026-12-10)
+
+Versely's consent page lists the scopes a sign-in asks for. A Claude sign-in asked for all eight, so for `/mcp/claude` the page read "Generate new media (images, video, audio, music)" and "Create UGC videos, captions, and voiceovers", for an endpoint that does neither.
+
+- `/mcp/claude`'s protected-resource metadata and its 401 challenges name only `read post manage_accounts analytics` (`CLAUDE_OAUTH_SCOPES`). The backend caps a sign-in for that resource to the same four (content-creation-backend), so its token can't call a generate, slideshow, ugc or workflows path through any endpoint.
+- `versely_list_user_media` lists images, videos, audios and music there, since slideshows and UGC need the slideshow and ugc scopes, and `versely_delete_generation` takes the same kinds of item. The narrowed enums are both advertised and enforced (`narrowEnumInputs`, `CLAUDE_ENUM_LIMITS`).
+- Tools on that endpoint carry no `securitySchemes`, OpenAI's per-tool auth field, which named scopes such as `generate` that the endpoint isn't granted.
+- Smoke test: the endpoint's scopes in its metadata and challenges, the narrowed listing, and that its tools call no API path owned by another scope.
+
 ### Added — An endpoint for Claude's connector directory, `/mcp/claude` (2026-12-10)
 
 Anthropic's connector directory does not list software that uses AI models to generate images, video or audio, and each listing confirms that its server moves no money. Most of Versely is media generation, so the directory gets its own address with the rest of the product.

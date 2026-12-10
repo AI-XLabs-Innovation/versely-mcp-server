@@ -250,6 +250,15 @@ const CLAUDE_TOOLS = [
   "versely_get_post_analytics_history",
 ];
 const CLAUDE_URL = `${BASE_URL}/mcp/claude`;
+// The only scopes /mcp/claude asks for, and the API path prefixes its tools
+// must never call (owned by the scopes it doesn't ask for: generate,
+// slideshow, ugc, workflows in the backend's constants/scopes.ts).
+const CLAUDE_SCOPES = ["read", "post", "manage_accounts", "analytics"];
+const CLAUDE_FORBIDDEN_PREFIXES = [
+  "/generate", "/suno", "/audio", "/runpod", "/replicate", "/movie", "/lyria", "/avatar", "/inworld", "/broll", "/ltx-batch", "/dubbing",
+  "/slideshow", "/ugc", "/captions",
+  "/workflows", "/video-workflows", "/workflow-assets", "/templates", "/public-workflows", "/app-assets",
+];
 
 const failures: string[] = [];
 function assert(name: string, cond: boolean, detail?: string): void {
@@ -390,6 +399,12 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
       JSON.stringify(prmClaude.authorization_servers) === JSON.stringify(prmJson.authorization_servers),
     JSON.stringify(prmClaude),
   );
+  assert(
+    "Claude's endpoint advertises only the four scopes its tools use; /mcp keeps all eight",
+    JSON.stringify(prmClaude.scopes_supported) === JSON.stringify(CLAUDE_SCOPES) &&
+      (prmJson.scopes_supported as string[] | undefined)?.length === 8,
+    JSON.stringify({ claude: prmClaude.scopes_supported, mcp: prmJson.scopes_supported }),
+  );
 
   const challenge = await fetch(`${BASE_URL}/.well-known/openai-apps-challenge`);
   const challengeBody = await challenge.text();
@@ -422,6 +437,12 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
     claudeNoAuth.status === 401 &&
       (claudeNoAuth.headers.get("www-authenticate") ?? "").includes('resource_metadata="https://mcp.versely.studio/.well-known/oauth-protected-resource/mcp/claude"'),
     claudeNoAuth.headers.get("www-authenticate") ?? "",
+  );
+  assert(
+    "the 401 on /mcp/claude asks for its four scopes; /mcp's asks for none",
+    (claudeNoAuth.headers.get("www-authenticate") ?? "").includes(`scope="${CLAUDE_SCOPES.join(" ")}"`) &&
+      !(noAuth.headers.get("www-authenticate") ?? "").includes("scope="),
+    `${claudeNoAuth.headers.get("www-authenticate")} || ${noAuth.headers.get("www-authenticate")}`,
   );
 
   // GET /mcp is the streamable-http standalone SSE stream. claude.ai treats a
@@ -1746,6 +1767,34 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
     ["versely_publish_post", "versely_write_script", "versely_analyze_post"].every((n) => "confirm_repeat" in (byName(clTools, n)?.inputSchema.properties ?? {})),
   );
   assert("Claude's endpoint lists no UI resources", (await claude.listResources()).resources.length === 0);
+  assert(
+    "Claude tools send no securitySchemes (OpenAI's field; its scopes aren't this endpoint's)",
+    clTools.every((t) => !t._meta || !("securitySchemes" in t._meta)),
+  );
+  const clMediaTypes = ((byName(clTools, "versely_list_user_media")?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined)?.type?.enum) ?? [];
+  const fullMediaTypes = ((byName(fullTools, "versely_list_user_media")?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined)?.type?.enum) ?? [];
+  assert(
+    "list_user_media offers images, videos, audios and music on Claude's endpoint; full keeps slideshows and ugc",
+    JSON.stringify(clMediaTypes) === JSON.stringify(["images", "videos", "audios", "music"]) && fullMediaTypes.includes("slideshows") && fullMediaTypes.includes("ugc"),
+    JSON.stringify({ clMediaTypes, fullMediaTypes }),
+  );
+  const clDeleteTypes = ((byName(clTools, "versely_delete_generation")?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined)?.type?.enum) ?? [];
+  assert(
+    "delete_generation takes the same kinds of item on Claude's endpoint (no slideshow or ugc)",
+    JSON.stringify(clDeleteTypes) === JSON.stringify(["image", "video", "audio", "music", "image-row", "video-row"]),
+    JSON.stringify(clDeleteTypes),
+  );
+  const ugcBefore = backend.count((r) => r.path.startsWith("/api/v1/ugc/"));
+  const clUgc = await call(claude, "versely_list_user_media", { type: "ugc" });
+  assert(
+    "Claude's endpoint refuses to list ugc, without calling the API",
+    clUgc.isError === true && backend.count((r) => r.path.startsWith("/api/v1/ugc/")) === ugcBefore,
+    textOf(clUgc).slice(0, 200),
+  );
+  const imagesPath = (r: { method: string; path: string }) => r.method === "GET" && r.path === "/api/v1/user/user-smoke/images";
+  const imagesBefore = backend.count(imagesPath);
+  await call(claude, "versely_list_user_media", { type: "images" });
+  assert("Claude's endpoint accepts images and asks the API for them", backend.count(imagesPath) === imagesBefore + 1);
   for (const name of ["versely_generate_video", "versely_create_checkout_link", "versely_get_task_status"]) {
     const refused = await call(claude, name, {});
     assert(`Claude's endpoint refuses ${name}`, refused.isError === true && textOf(refused).includes("Unknown tool"), textOf(refused));
@@ -1783,6 +1832,11 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
     `posts ${clBefore} -> ${clAfter}: ${textOf(clPub1).slice(0, 200)}`,
   );
   const clRequests = backend.requests.slice(clFirstRequest);
+  const clForbidden = backend.requests
+    .slice(clFirstRequest)
+    .map((r) => r.path.replace(/^\/api\/v1/, ""))
+    .filter((p) => CLAUDE_FORBIDDEN_PREFIXES.some((x) => p.startsWith(x)));
+  assert("Claude's tools call no API path owned by a scope that endpoint doesn't ask for", clForbidden.length === 0, clForbidden.join(", "));
   assert(
     "Claude's endpoint tells the backend it is the claude profile",
     clRequests.length > 0 && clRequests.every((r) => r.headers["x-versely-client-profile"] === "claude"),
@@ -1805,7 +1859,8 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   const claudeChallenge = claudeRefused._meta?.["mcp/www_authenticate"] as string[] | undefined;
   assert(
     "a refused token on /mcp/claude names that endpoint's metadata",
-    claudeRefused.isError === true && (claudeChallenge?.[0] ?? "").startsWith('Bearer resource_metadata="https://mcp.versely.studio/.well-known/oauth-protected-resource/mcp/claude", error="invalid_token"'),
+    claudeRefused.isError === true && (claudeChallenge?.[0] ?? "").startsWith('Bearer resource_metadata="https://mcp.versely.studio/.well-known/oauth-protected-resource/mcp/claude", error="invalid_token"') &&
+      (claudeChallenge?.[0] ?? "").endsWith(`scope="${CLAUDE_SCOPES.join(" ")}"`),
     JSON.stringify(claudeRefused._meta),
   );
   await claudeRevoked.close();

@@ -2,9 +2,44 @@
 // schema) and what comes OUT of it (the result). server.ts applies these; the
 // tool handlers themselves stay profile-agnostic unless they carry a variant.
 
+import { z } from "zod";
 import type { ToolResult } from "./_types.js";
 
 type Json = Record<string, unknown>;
+
+// --- Input schemas -----------------------------------------------------------
+
+/**
+ * Narrow enum inputs of an object schema to the listed values, for a profile
+ * that serves only some of them. The narrowed schema is both advertised and
+ * enforced. Throws on a key that isn't an enum input or a value that isn't one
+ * of its options, so a typo fails at startup rather than in a call.
+ */
+export function narrowEnumInputs(
+  schema: z.ZodTypeAny,
+  limits: Readonly<Record<string, readonly string[]>>,
+  toolName: string,
+): z.ZodTypeAny {
+  if (!(schema instanceof z.ZodObject)) throw new Error(`${toolName}: only an object schema's inputs can be narrowed`);
+  const shape = schema.shape as Record<string, z.ZodTypeAny>;
+  const replaced: Record<string, z.ZodTypeAny> = {};
+  for (const [key, allowed] of Object.entries(limits)) {
+    const field = shape[key];
+    if (!field) throw new Error(`${toolName}: no input "${key}" to narrow`);
+    const optional = field instanceof z.ZodOptional;
+    const inner: z.ZodTypeAny = optional ? (field as z.ZodOptional<z.ZodTypeAny>).unwrap() : field;
+    if (!(inner instanceof z.ZodEnum)) throw new Error(`${toolName}: input "${key}" is not an enum`);
+    const options = inner.options as string[];
+    if (allowed.length === 0 || allowed.some((v) => !options.includes(v))) {
+      throw new Error(`${toolName}: "${key}" can't be narrowed to [${allowed.join(", ")}] (options: ${options.join(", ")})`);
+    }
+    let next: z.ZodTypeAny = z.enum(allowed as [string, ...string[]]);
+    const description = inner.description ?? field.description;
+    if (description) next = next.describe(description);
+    replaced[key] = optional ? next.optional() : next;
+  }
+  return schema.extend(replaced);
+}
 
 // --- Arguments -----------------------------------------------------------------
 

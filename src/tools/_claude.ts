@@ -17,6 +17,9 @@
 //     a ChatGPT token sent to /mcp/claude is only ever narrowed (profiles.ts);
 //   - a description served here names only tools served here (the smoke test
 //     checks), which is what CLAUDE_DESCRIPTIONS is for;
+//   - a tool here may only call API paths owned by the scopes this endpoint
+//     asks for (CLAUDE_OAUTH_SCOPES in _security.ts) or by none: the backend
+//     refuses the rest for a token signed in through /mcp/claude;
 //   - adding a tool here lists it in Claude's directory without a new review:
 //     check first that it generates no media and moves no money.
 
@@ -85,14 +88,26 @@ export const CLAUDE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Enum inputs narrowed on /mcp/claude (advertised and enforced). Listing
+ * slideshows and UGC calls API paths owned by the slideshow and ugc scopes,
+ * which this endpoint doesn't ask for (CLAUDE_OAUTH_SCOPES in _security.ts),
+ * so the library here is images, videos, audio and music, and deleting takes
+ * the same kinds of item the listing shows.
+ */
+export const CLAUDE_ENUM_LIMITS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  versely_list_user_media: { type: ["images", "videos", "audios", "music"] },
+  versely_delete_generation: { type: ["image", "video", "audio", "music", "image-row", "video-row"] },
+};
+
+/**
  * Descriptions served on /mcp/claude in place of the tool's own: the ones
  * whose own wording sends the model to a tool this endpoint doesn't serve, or
  * reads as if the library were made here.
  */
 export const CLAUDE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   versely_list_user_media:
-    "List the media in the user's Versely library of one type (images, videos, audios, music, slideshows, ugc), " +
-    "newest first, paginated. Use it to find what the user wants to post with versely_publish_post.",
+    "List the media in the user's Versely library of one type (images, videos, audios or music), newest first, " +
+    "paginated. Use it to find what the user wants to post with versely_publish_post.",
   versely_delete_generation:
     "Delete an item from the user's Versely library by ID. The plain types delete the media itself; the '-row' " +
     "variants delete its parent record - use those to clear a failed or pending item that has no file.",

@@ -29,7 +29,7 @@
 // against the free-trial rule first (see server.ts, openai profile shaping).
 
 import type { Profile } from "../profiles.js";
-import { CLAUDE_DESCRIPTIONS, CLAUDE_TOOLS } from "./_claude.js";
+import { CLAUDE_DESCRIPTIONS, CLAUDE_ENUM_LIMITS, CLAUDE_TOOLS } from "./_claude.js";
 
 export type ToolClass = "read" | "create" | "edit" | "delete" | "publish";
 
@@ -1462,6 +1462,9 @@ export function assertPolicyCoverage(definedToolNames: readonly string[]): void 
   }
   for (const name of Object.keys(CLAUDE_DESCRIPTIONS)) {
     if (!CLAUDE_TOOLS.has(name)) problems.push(`${name}: a Claude description for a tool not in CLAUDE_TOOLS`);
+  }
+  for (const name of Object.keys(CLAUDE_ENUM_LIMITS)) {
+    if (!CLAUDE_TOOLS.has(name)) problems.push(`${name}: a Claude input limit for a tool not in CLAUDE_TOOLS`);
   }
   for (const [name, p] of Object.entries(TOOL_POLICY)) {
     if (!defined.has(name)) problems.push(`${name}: policy row for a tool that does not exist`);

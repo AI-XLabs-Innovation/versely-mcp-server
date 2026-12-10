@@ -17,7 +17,10 @@ import { resolveProfile, type Profile } from "../profiles.js";
 import { OPENAI_APPS_CHALLENGE_TOKEN } from "../openaiChallenge.js";
 import {
   CLAUDE_MCP_PATH,
+  CLAUDE_OAUTH_SCOPES,
+  OAUTH_SCOPES,
   OPENAI_MCP_PATH,
+  challengeScope,
   claudeResourceUrl,
   directoryPathOf,
   isClaudePath,
@@ -163,8 +166,11 @@ function makeAuthMiddleware(config: Config) {
   // mcp.versely.studio/.well-known/oauth-protected-resource is served below.
   // A directory endpoint names its own metadata document, whose `resource` is
   // that endpoint, so a client that compares the two finds them equal.
-  const challengeFor = (req: Request) =>
-    `Bearer realm="versely-mcp", resource_metadata="${resourceMetadataUrl(config.resourceUrl, directoryPathOf(req.path))}"`;
+  // Claude's directory endpoint also names the only scopes it asks for.
+  const challengeFor = (req: Request) => {
+    const endpoint = directoryPathOf(req.path);
+    return `Bearer realm="versely-mcp", resource_metadata="${resourceMetadataUrl(config.resourceUrl, endpoint)}"${challengeScope(endpoint)}`;
+  };
 
   return function requireBearer(req: AuthedRequest, res: Response, next: NextFunction): void {
     // Once the bearer is verified: decide the tool profile from the SIGNED
@@ -396,14 +402,11 @@ export async function startHttpServer(config: Config): Promise<void> {
   // server protects this MCP endpoint and which scopes/auth methods are supported.
   // Also served at the path-suffixed form RFC 9728 §3.1 derives for a resource
   // with a path (/mcp) — some clients only look there.
-  const protectedResourceMetadata = (resource: string) => (_req: Request, res: Response) => {
+  const protectedResourceMetadata = (resource: string, scopes: readonly string[] = OAUTH_SCOPES) => (_req: Request, res: Response) => {
     res.json({
       resource,
       authorization_servers: [config.authServerUrl],
-      scopes_supported: [
-        "generate", "post", "manage_accounts", "slideshow",
-        "ugc", "workflows", "analytics", "read",
-      ],
+      scopes_supported: [...scopes],
       bearer_methods_supported: ["header"],
       resource_documentation: DOCS_URL,
     });
@@ -418,7 +421,7 @@ export async function startHttpServer(config: Config): Promise<void> {
   // Claude's directory endpoint's own document, the same way.
   app.get(
     `/.well-known/oauth-protected-resource${CLAUDE_MCP_PATH}`,
-    protectedResourceMetadata(claudeResourceUrl(config.resourceUrl)),
+    protectedResourceMetadata(claudeResourceUrl(config.resourceUrl), CLAUDE_OAUTH_SCOPES),
   );
 
   app.get("/", (_req, res) => {

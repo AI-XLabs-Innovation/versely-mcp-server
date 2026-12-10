@@ -17,6 +17,15 @@ import type { ToolClass } from "./_policy.js";
 export const OAUTH_SCOPES = ["generate", "post", "manage_accounts", "slideshow", "ugc", "workflows", "analytics", "read"] as const;
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
+/**
+ * The scopes the tools on Claude's directory endpoint (/mcp/claude) use: the
+ * backend owns its API paths by scope (constants/scopes.ts there), and none of
+ * those tools calls a generate, slideshow, ugc or workflows path. The endpoint
+ * asks for these alone, and the backend grants a sign-in for it no more, so
+ * Versely's consent page lists what that connection can really do.
+ */
+export const CLAUDE_OAUTH_SCOPES: readonly OAuthScope[] = ["read", "post", "manage_accounts", "analytics"];
+
 export interface SecurityScheme {
   type: "oauth2";
   scopes: OAuthScope[];
@@ -109,10 +118,16 @@ export function resourceMetadataUrl(resourceUrl: string, endpoint?: DirectoryPat
   return endpoint ? `${base}${endpoint}` : base;
 }
 
+/** The scopes a client should ask for on this endpoint, for a challenge's `scope` (RFC 6750 §3); none elsewhere. */
+export function challengeScope(endpoint?: DirectoryPath): string {
+  return endpoint === CLAUDE_MCP_PATH ? `, scope="${CLAUDE_OAUTH_SCOPES.join(" ")}"` : "";
+}
+
 /** RFC 7235 challenge for a token the backend no longer accepts. */
 export function tokenChallenge(resourceUrl: string, endpoint?: DirectoryPath): string {
   return (
     `Bearer resource_metadata="${resourceMetadataUrl(resourceUrl, endpoint)}", error="invalid_token", ` +
-    `error_description="Your Versely sign-in has expired or was revoked. Sign in again to continue."`
+    `error_description="Your Versely sign-in has expired or was revoked. Sign in again to continue."` +
+    challengeScope(endpoint)
   );
 }
