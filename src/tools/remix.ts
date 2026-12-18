@@ -182,6 +182,32 @@ interface SourceView {
   expires_at?: string;
 }
 
+/**
+ * Credits a second for Swap and Copy the moves at Lite 480p, the cheapest way
+ * to remix: 30 for 4 s, 37 for 5 s, 74 for 10 s since Swap went to 2.5x its
+ * cost on 2026-12-15. A free account's 50 credits then cover about 6 s, while
+ * the backend's suggested stretch is about 8 s (59 credits), so a free
+ * account's first swap used to come back "not enough credits".
+ */
+const FREE_SWAP_CREDITS_PER_SECOND = 7.4;
+const MIN_CLIP_SECONDS = 4;
+
+/**
+ * For an account on free plugin credits: the longest clip those credits cover
+ * at Lite 480p (2026-12-18). Null for a paying account, when the free credits
+ * cover no clip at all (the quote then says so), or when the balance can't be read.
+ */
+async function freeClipCap(ctx: ToolContext): Promise<number | null> {
+  try {
+    const status = await loadTrialStatus(ctx);
+    if (!status.freeAccount) return null;
+    const cap = Math.floor(status.remaining / FREE_SWAP_CREDITS_PER_SECOND);
+    return cap >= MIN_CLIP_SECONDS ? cap : null;
+  } catch {
+    return null;
+  }
+}
+
 const versely_prepare_remix_clip = defineTool({
   name: "versely_prepare_remix_clip",
   description:
@@ -220,11 +246,22 @@ const versely_prepare_remix_clip = defineTool({
           ? { link: input.link.trim() }
           : { video_url: input.video_url!.trim() };
     let source: SourceView;
+    let fitNote = "";
     try {
       const preview = await ctx.client.post<PreviewView>("/api/v1/remix/sources/preview", from);
       if (!preview?.preview_id) return jsonResult(preview);
-      const start = input.start ?? preview.suggested?.start ?? 0;
-      const end = input.end ?? preview.suggested?.end ?? Math.min(preview.duration ?? 15, 15);
+      let start = input.start ?? preview.suggested?.start ?? 0;
+      let end = input.end ?? preview.suggested?.end ?? Math.min(preview.duration ?? 15, 15);
+      // No range given and the account is on free credits: keep the middle of
+      // the suggested stretch, as long as the free credits cover.
+      if (input.start === undefined) {
+        const cap = await freeClipCap(ctx);
+        if (cap !== null && end - start > cap) {
+          start = Math.round((start + (end - start - cap) / 2) * 10) / 10;
+          end = start + cap;
+          fitNote = ` Cut to ${secs(cap)} so it fits the free credits at 480p; a longer clip costs more than they cover.`;
+        }
+      }
       source = await ctx.client.post<SourceView>("/api/v1/remix/sources", { preview_id: preview.preview_id, start, end });
     } catch (err) {
       return refusal(err);
@@ -235,7 +272,7 @@ const versely_prepare_remix_clip = defineTool({
     const text =
       `Clip ready: ${secs(seconds)}${size}, ${source.has_audio === false ? "no sound" : "with its sound"}` +
       `${typeof source.start === "number" && source.start > 0 ? `, starting ${secs(source.start)} into the video` : ""}. ` +
-      `clip_id: ${source.source_id} (kept until ${source.expires_at ?? "6 days from now"}). ` +
+      `clip_id: ${source.source_id} (kept until ${source.expires_at ?? "6 days from now"}).${fitNote} ` +
       `Nothing was charged. Next: ask what to replace and with which photo or avatar, then versely_quote_swap.`;
     return {
       content: [{ type: "text", text }],

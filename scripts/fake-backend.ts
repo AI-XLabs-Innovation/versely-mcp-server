@@ -29,6 +29,8 @@ export interface FakeBackend {
   requests: RecordedRequest[];
   /** Serve (true) or 404 (false) the plugin catalog endpoints. */
   setPluginCatalog(enabled: boolean): void;
+  /** The free plugin credits a free account has left (87 unless set). */
+  setFreeCreditsRemaining(n: number): void;
   /** The "slow" AI creator room set has finished (GET /rooms stops saying it is being made). */
   finishRooms(): void;
   count(pred: (r: RecordedRequest) => boolean): number;
@@ -365,6 +367,18 @@ export async function startFakeBackend(opts: {
         success: true,
         user: { id: "user-smoke", email: "smoke@example.com", credits: plugin ? 0 : 250 },
         ...(plugin ? { plugin: PLUGIN_BLOCK_FREE } : {}),
+      });
+    }
+    // Seed TTS 3.0's roster (backend seedTtsCatalog, 2026-12-18), three of 520.
+    if (method === "GET" && path === "/api/v1/audio/seed-voices") {
+      const v = (voice_id: string, name: string, gender: string, language: string, language_name: string, accent: string, use_case: string) => ({
+        voice_id, name, gender, language, language_name, accent, use_case, description: `${name}, ${use_case}.`,
+        preview_url: `https://audio.versely.studio/voice-previews/seed-tts-3/${voice_id}.mp3`,
+      });
+      return send(res, 200, {
+        success: true, model: "Seed TTS 3.0", default_voice: "stokie_en", total: 3,
+        voices: [v("owen_en", "Owen", "male", "en", "English", "American", "narration"), v("stokie_en", "Stokie", "female", "en", "English", "British", "conversational"), v("peppa_pig_zh", "Peppa Pig", "female", "zh", "Chinese", "", "character")],
+        filters: { languages: [{ code: "en", label: "English", count: 2 }, { code: "zh", label: "Chinese", count: 1 }], genders: ["female", "male"], accents: ["American", "British"], use_cases: ["character", "conversational", "narration"] },
       });
     }
     const credits = /^\/api\/v1\/user\/([^/]+)\/credits$/.exec(path);
@@ -1626,6 +1640,9 @@ export async function startFakeBackend(opts: {
     requests,
     setPluginCatalog(enabled: boolean) {
       pluginCatalog = enabled;
+    },
+    setFreeCreditsRemaining(n: number) {
+      PLUGIN_BLOCK_FREE.free_credits_remaining = n;
     },
     finishRooms() {
       aicRoomsMaking = false;

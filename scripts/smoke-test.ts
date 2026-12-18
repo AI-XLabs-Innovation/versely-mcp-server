@@ -1912,6 +1912,28 @@ async function run(backend: FakeBackend, proc: ChildProcess, stderr: () => strin
   assert("a resolution the free account names is kept", lastBody("/api/v1/remix/swap/quote").resolution === "720p", JSON.stringify(lastBody("/api/v1/remix/swap/quote")));
   await call(chatgpt, "versely_swap_video", { clip_id: clipId, swaps: [{ replaces: "person", image_url: "https://img.versely.studio/usr/user-smoke/me.png" }], confirm_credits: 1, rights_confirmed: true });
   assert("a free account's swap with no resolution re-quotes at 480p too", lastBody("/api/v1/remix/swap/quote").resolution === "480p", JSON.stringify(lastBody("/api/v1/remix/swap/quote")));
+  // A free account's clip fits its free credits at 480p (2026-12-18): 50 credits
+  // cover 6 s at 7.4 a second, so the suggested 3-11 s becomes the middle 4-10 s.
+  const range = () => { const b = lastBody("/api/v1/remix/sources"); return `${b.start}-${b.end}`; };
+  await call(chatgpt, "versely_prepare_remix_clip", { trend_id: "insp-dance-1" });
+  assert("a free account with 87 credits keeps the suggested 8 s", range() === "3-11", range());
+  backend.setFreeCreditsRemaining(50);
+  // Different trends each time: the same call within seconds returns the earlier result.
+  const fitClip = textOf(await call(chatgpt, "versely_prepare_remix_clip", { trend_id: "insp-fit-50" }));
+  assert("a free account with 50 credits gets the middle 6 s, and is told why", range() === "4-10" && fitClip.includes("Cut to 6 s so it fits the free credits"), `${range()} ${fitClip}`);
+  await call(chatgpt, "versely_prepare_remix_clip", { trend_id: "insp-fit-range", start: 2, end: 12 });
+  assert("a range the free account names is kept", range() === "2-12", range());
+  backend.setFreeCreditsRemaining(20);
+  const noFit = textOf(await call(chatgpt, "versely_prepare_remix_clip", { trend_id: "insp-fit-20" }));
+  assert("free credits that cover no clip leave the suggested stretch (the quote says so)", range() === "3-11" && !noFit.includes("Cut to"), `${range()} ${noFit}`);
+  backend.setFreeCreditsRemaining(87);
+  // Seed TTS 3.0 voices (2026-12-18), listed for ChatGPT too.
+  const seedEnum = JSON.stringify((byName(cTools, "versely_list_voices")?.inputSchema.properties as Record<string, { enum?: string[] }> | undefined)?.provider?.enum ?? []);
+  assert("ChatGPT's list_voices offers the seed provider", seedEnum.includes('"seed"'), seedEnum);
+  const seed = JSON.parse(textOf(await call(chatgpt, "versely_list_voices", { provider: "seed", language: "English", gender: "male" }))) as { voice_field?: string; voices?: Array<{ id: string; preview_url?: string }> };
+  assert("list_voices seed reads the backend roster and filters by language name and gender", seed.voice_field === "voice" && seed.voices?.length === 1 && seed.voices[0].id === "owen_en" && String(seed.voices[0].preview_url).endsWith("owen_en.mp3"), JSON.stringify(seed));
+  const peppa = JSON.parse(textOf(await call(chatgpt, "versely_list_voices", { provider: "seed", language: "zh" }))) as { voices?: Array<{ id: string }> };
+  assert("list_voices seed matches a language code too", peppa.voices?.length === 1 && peppa.voices[0].id === "peppa_pig_zh", JSON.stringify(peppa));
   const fallback = JSON.parse(textOf(await call(chatgpt, "versely_find_models", {}))) as { on_free_trial: boolean; models: Array<{ name: string; free_trial: boolean }> };
   assert(
     "find_models for a free-trial ChatGPT user lists the free_trial models first",

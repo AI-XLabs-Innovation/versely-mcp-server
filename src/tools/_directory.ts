@@ -94,10 +94,10 @@ export const OPENAI_DIRECTORY: Readonly<Record<string, DirectoryEntry>> = {
     hide: ["voice_id"],
   },
   versely_list_voices: {
-    d: "List one provider's voices for versely_generate_audio; pass a voice's `id` as `voice`. Providers and the models they serve: elevenlabs (Eleven Labs Speech Turbo, Multilingual), minimax (Minimax Speech), gemini (Gemini TTS), qwen (Qwen 3 TTS), grok (Grok TTS), chatterbox (Chatterbox TTS).",
+    d: "List one provider's voices for versely_generate_audio; pass a voice's `id` as `voice`. Providers and the models they serve: elevenlabs (Eleven Labs Speech Turbo, Multilingual), seed (Seed TTS 3.0; any voice speaks any language), minimax (Minimax Speech), gemini (Gemini TTS), qwen (Qwen 3 TTS), grok (Grok TTS), chatterbox (Chatterbox TTS).",
     p: { provider: null, query: "Words in the name, description, language or accent.", language: null, gender: null, limit: "Default 25." },
     hide: ["accent", "tag", "offset", "refresh"],
-    enums: { provider: ["elevenlabs", "minimax", "gemini", "qwen", "grok", "chatterbox"] },
+    enums: { provider: ["elevenlabs", "seed", "minimax", "gemini", "qwen", "grok", "chatterbox"] },
   },
   versely_generate_music: {
     d: "Generate a song or instrumental from a description, optionally with your own lyrics. Models: Suno V6 (default; full songs), Lyria 3.5 (songs or instrumentals; can fit an image_url), MiniMax Music 3 (needs lyrics), ElevenLabs Music V2.5 and Sonilo Text to Music (set duration_seconds; Sonilo can score a video_url). Spends credits.",

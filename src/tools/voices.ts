@@ -11,6 +11,9 @@ import { jsonResult } from "./_helpers.js";
 //     endpoints that proxy the upstream voice library. Backend caches
 //     responses in Redis for 24h, we cache once more per MCP process to
 //     keep `query`-style filtering cheap.
+//   • Seed TTS 3.0 (seed): the backend's own roster, GET /audio/seed-voices
+//     (520 voices, signed-in only, added 2026-12-18). Every voice speaks every
+//     language; `language` is the voice's home language.
 //   • User-owned providers (cartesia-mine, inworld-mine, elevenlabs-saved)
 //     — per-user, so we fetch fresh on each call.
 //   • Static providers (minimax, gemini, suno, qwen, grok, chatterbox) — the
@@ -26,6 +29,7 @@ type VoiceProvider =
   | "cartesia-mine"
   | "inworld"
   | "inworld-mine"
+  | "seed"
   | "minimax"
   | "gemini"
   | "suno"
@@ -99,6 +103,15 @@ const PROVIDER_META: Record<VoiceProvider, ProviderMeta> = {
     voiceField: "voice_id",
     models: ["Inworld TTS (direct endpoint — not yet wired into versely_generate_audio)"],
     blurb: "Inworld voices the current user has cloned. Discovery only.",
+  },
+  seed: {
+    // The /generate/audio dispatcher reads `voice` (or voice_id) and resolves an
+    // id ("owen_en") or a name ("Owen") before any credits are taken.
+    voiceField: "voice",
+    models: ["Seed TTS 3.0"],
+    blurb:
+      "Seed TTS 3.0 (ByteDance) voices, 520 of them with samples. Every voice speaks every language: `language` is the " +
+      "voice's home language, and versely_generate_audio takes a separate `language` for the one to speak.",
   },
   minimax: {
     voiceField: "voice_id",
@@ -635,6 +648,41 @@ async function fetchDynamicCatalog(
       }));
       return { voices, facets: {}, fetchedAt: Date.now() };
     }
+    case "seed": {
+      const data = await ctx.client.get<{
+        voices?: Array<Record<string, unknown>>;
+        filters?: { languages?: Array<{ code?: string; label?: string }>; genders?: string[]; accents?: string[]; use_cases?: string[] };
+      }>("/api/v1/audio/seed-voices");
+      const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+      const voices: NormalizedVoice[] = (data.voices ?? []).map((v) => {
+        const code = str(v.language);
+        const label = str(v.language_name);
+        const useCase = str(v.use_case);
+        return {
+          id: String(v.voice_id ?? v.id ?? ""),
+          name: String(v.name ?? v.voice_id ?? "Unknown"),
+          gender: str(v.gender),
+          language: label ?? code,
+          // Both, so a language filter matches "en" and "English".
+          languages: [code, label].filter((x): x is string => !!x),
+          accent: str(v.accent),
+          description: str(v.description),
+          preview_url: str(v.preview_url),
+          ...(useCase ? { tags: [useCase] } : {}),
+        };
+      });
+      const f = data.filters ?? {};
+      return {
+        voices,
+        facets: {
+          languages: (f.languages ?? []).map((l) => l.label ?? l.code ?? "").filter(Boolean),
+          genders: f.genders,
+          accents: f.accents,
+          tags: f.use_cases,
+        },
+        fetchedAt: Date.now(),
+      };
+    }
     default:
       throw new Error(`No dynamic catalog for provider ${provider}`);
   }
@@ -726,6 +774,7 @@ const versely_list_voices = defineTool({
       "cartesia-mine",
       "inworld",
       "inworld-mine",
+      "seed",
       "minimax",
       "gemini",
       "suno",

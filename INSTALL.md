@@ -38,13 +38,13 @@ The connector is then available in every chat (toggle it from the tools menu). M
 
 ### ChatGPT
 
-Until the Versely plugin is listed in ChatGPT's directory, you can add it in **developer mode** (available on paid ChatGPT plans):
+Versely is listed in ChatGPT's plugin directory (published December 2026):
 
-1. In ChatGPT's settings, turn on **Developer mode**.
-2. Add a new app/connector with the URL `https://mcp.versely.studio/mcp` and **OAuth** authentication.
-3. Sign in to Versely when prompted and approve.
+1. Open the [Versely plugin](https://chatgpt.com/plugins/plugin_asdk_app_6af8077a2a9c81918bd457b746a14c9c), or search for Versely under **Plugins** in ChatGPT.
+2. Click **Connect**, sign in to Versely, and approve.
+3. In a chat, ask Versely for what you want to make.
 
-ChatGPT gets nearly every tool: video, image, voiceover and music generation, UGC edits, slideshows, movies, dubbing, inspiration and hooks, social posting and workflows. Buying credits and changing a subscription happen on versely.studio, not inside ChatGPT.
+ChatGPT gets the directory's tool set: Swap and Copy the moves, video, image, voiceover and music generation, AI hooks, talking ads, captions, slideshows and carousels, music videos, short dramas, movies, dubbing, viral formats and trending sounds, brands, AI creators, and posting with analytics. Buying credits and changing a subscription happen on versely.studio, not inside ChatGPT. Developer mode is no longer needed.
 
 ### Claude Code (CLI)
 
@@ -225,7 +225,7 @@ If a problem isn't listed, file an issue with: client name + version, redacted c
 | Client | Min version | Notes |
 |---|---|---|
 | claude.ai | current | Settings → Connectors → custom connector (OAuth); `/mcp/claude` for the directory's tool set |
-| ChatGPT | developer mode | OAuth; the plugin tool set |
+| ChatGPT | current | The Versely plugin in ChatGPT's directory (OAuth); the directory tool set |
 | Claude Desktop | Dec 2024 release | Connectors screen, or `mcp-remote` in the config file |
 | Claude Code | 1.0+ | `claude mcp add --transport http <name> <url>` |
 | Cursor | 0.45+ | Settings UI or `~/.cursor/mcp.json` |
