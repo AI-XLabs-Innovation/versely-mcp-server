@@ -17,6 +17,8 @@ export interface RecordedRequest {
   path: string;
   query: Record<string, string>;
   headers: Record<string, string | undefined>;
+  /** Every header name as sent, lower-cased, repeats kept. */
+  rawHeaderNames: string[];
   body: unknown;
   /** Bytes the request body carried (an uploaded file is not JSON). */
   bytes: number;
@@ -334,6 +336,7 @@ export async function startFakeBackend(opts: {
         path: url.pathname,
         query: Object.fromEntries(url.searchParams.entries()),
         headers,
+        rawHeaderNames: req.rawHeaders.filter((_, i) => i % 2 === 0).map((n) => n.toLowerCase()),
         body,
         bytes: Buffer.concat(chunks).length,
         proxy: verifyProxy(req.headers),
@@ -991,6 +994,14 @@ export async function startFakeBackend(opts: {
       });
     }
     if (method === "PUT" && path.startsWith("/__r2/")) {
+      // Like R2: the signature covers content-type, so a second copy of the
+      // header (any spelling) is a mismatch. Node's req.headers hides it.
+      const types = rec.rawHeaderNames.filter((n) => n === "content-type").length;
+      if (types !== 1) {
+        res.writeHead(403, { "content-type": "application/xml" });
+        res.end("<Error><Code>SignatureDoesNotMatch</Code></Error>");
+        return;
+      }
       res.writeHead(200);
       res.end();
       return;

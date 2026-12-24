@@ -95,6 +95,19 @@ interface Presigned {
   headers?: Record<string, string>;
 }
 
+/**
+ * The headers of the storage PUT, each sent ONCE. The upload URL is signed over
+ * content-type and content-length, and the presign answers with "Content-Type":
+ * merged with our own "content-type" as separate keys, both went out, the
+ * signature no longer matched and storage refused every file (SignatureDoesNotMatch).
+ */
+export function putHeaders(signed: Record<string, string> | undefined, contentType: string, size: number): Record<string, string> {
+  const out: Record<string, string> = { "content-type": contentType };
+  for (const [name, value] of Object.entries(signed ?? {})) out[name.toLowerCase()] = value;
+  out["content-length"] = String(size);
+  return out;
+}
+
 /** Download `url` (bounded) and store it in the caller's Versely library. */
 export async function storeFromUrl(
   ctx: ToolContext,
@@ -168,7 +181,7 @@ export async function storeFromUrl(
     try {
       const put = await request(presigned.upload_url, {
         method: "PUT",
-        headers: { ...(presigned.headers ?? {}), "content-type": what.contentType, "content-length": String(size) },
+        headers: putHeaders(presigned.headers, what.contentType, size),
         body: createReadStream(tmp),
         signal,
       });
