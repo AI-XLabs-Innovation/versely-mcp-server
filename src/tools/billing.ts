@@ -34,21 +34,13 @@ const ReturnIntent = z
   .enum(["soon", "maybe_later", "unlikely", "unsure"])
   .describe("Would they come back: soon, maybe_later, unlikely, unsure.");
 
-// The web trial as it is sold since 2026-11-12: the Weekly plan's first week
-// for $3, then $9 a week (backend lib/trial.ts and lib/trialPlans.ts; before
-// that it was free, 3 days, on Weekly or Monthly). GET /billing/trial returns
-// the live terms (versely_list_plans); when they change, change this wording
-// with them. Web trials started before that date were free and are still
-// running, and the iPhone app's offer is a separate one through the App Store
-// (the first week for $2.99 with 100 credits since 2026-11-13; free, 3 days,
-// 24 credits before, and some of those are still running), so a trial that
-// already EXISTS is only ever called "a trial" here, never "free" and never
-// "$3".
-const TRIAL_OFFER = "the first week for $3 (Weekly plan only)";
-const TRIAL_CHARGED_NOW = "$3 (plus tax where it applies) is charged at checkout and is not refunded";
-const TRIAL_CHARGED_NEXT = "$9 a week follows after 7 days unless they cancel first";
-/** What an assistant must get a yes to before it creates a trial checkout link. */
-const TRIAL_CONFIRM = `confirm with the user that ${TRIAL_CHARGED_NOW}, and that ${TRIAL_CHARGED_NEXT}`;
+// No trial is sold on the web since 2026-12-31 (backend lib/trial.ts
+// webTrialOnSale): an account's first purchase comes with bonus credits
+// instead (lib/firstPurchaseGift.ts; GET /billing/trial `first_purchase_gift`).
+// A trial that was running then runs to its end, and the App Store has its own
+// offers, so a trial that already EXISTS is only ever called "a trial" here,
+// never "free": some of them had a fee.
+const NO_TRIAL = "There is no trial: a plan is charged at checkout";
 
 const SURVEY_NOTE =
   "Versely asks three short questions first: ask the user (don't guess) why, what would have kept them, and " +
@@ -76,8 +68,7 @@ function describeSubscription(sub: SubscriptionRow | null | undefined): Record<s
     plan_key: sub.plan_key ?? null,
     status,
     on_trial: sub.is_trial === true,
-    // The old name of `on_trial`, kept for clients that read it. A web trial
-    // started since 2026-11-12 has a fee, so the name no longer fits.
+    // The old name of `on_trial`, kept for clients that read it.
     on_free_trial: sub.is_trial === true,
     ...(sub.cancel_at_period_end ? { cancels_at_period_end: true } : {}),
     ...(sub.current_period_end
@@ -127,32 +118,24 @@ const versely_list_credit_history = defineTool({
 const versely_list_plans = defineTool({
   name: "versely_list_plans",
   description:
-    "Versely's subscription plans and credit packs: key, name, price (USD) and credits. Credit packs are add-ons " +
-    "that top up a plan: they can only be bought while the account has an active subscription. `trial_offer` is the " +
-    `web trial, ${TRIAL_OFFER}: \`fee\` is charged at checkout and is not refunded, and after \`days\` days the ` +
-    "Weekly plan's price ($9 a week) is charged unless the user cancels first. It is once per account, for accounts " +
-    "that never subscribed, while spots are open (`open`, `left`). It includes `includes.credits` credits in total " +
-    "(`bonus_credits` are part of that number, not extra), post analytics, and auto-posts with no count when " +
-    "`posts_unlimited` is true (ignore `posts`; fair use is up to 5 posts a day for each connected account, and " +
-    "posts past that use credits). Monthly, Pro Monthly and the annual plans start without a trial. `free_trial` is " +
-    "the old name of `trial_offer` and holds the same data; the web trial is not free. The iPhone app has its own " +
-    "offer through the App Store, and it is not free either: the Weekly plan's first week for $2.99 (the US price; " +
-    "Apple sets it per country, charges it, gives it once per Apple ID and is the only one who can refund it), with " +
-    "100 credits (80 + 20 bonus), then $8.99 a week.",
+    "Versely's subscription plans and credit packs: key, name, price (USD) and credits. A credit pack is one payment " +
+    "for credits; it needs a plan only when `credit_packs_need_active_subscription` is true. " + NO_TRIAL + ". " +
+    "`first_purchase_bonus` is the bonus credits that come on top of an account's first purchase, a plan or a pack, " +
+    "once per account; an account that has paid before or ever had a trial does not get them, so say \"if this is " +
+    "your first purchase\". The iPhone app sells through the App Store, with its own prices and offers.",
   inputSchema: Empty,
   handler: async (_input, ctx) => {
     const [plans, trial] = await Promise.all([
       ctx.client.get<{ plans?: Array<Record<string, unknown>>; addonRequiresSubscription?: boolean }>("/api/v1/billing/plans"),
-      ctx.client.get<Record<string, unknown>>("/api/v1/billing/trial").catch(() => null),
+      ctx.client.get<{ first_purchase_gift?: { credits?: number } | null }>("/api/v1/billing/trial").catch(() => null),
     ]);
     const list = Array.isArray(plans?.plans) ? plans.plans : [];
-    const { success: _s, ...trialInfo } = (trial ?? {}) as Record<string, unknown>;
+    const bonus = Number(trial?.first_purchase_gift?.credits ?? 0);
     return jsonResult({
       subscriptions: list.filter((p) => p.kind === "subscription"),
       credit_packs: list.filter((p) => p.kind !== "subscription"),
       credit_packs_need_active_subscription: plans?.addonRequiresSubscription !== false,
-      // `free_trial` is the old name, kept for clients that read it.
-      ...(trial ? { trial_offer: trialInfo, free_trial: trialInfo } : {}),
+      ...(bonus > 0 ? { first_purchase_bonus: { credits: bonus } } : {}),
     });
   },
 });
@@ -161,48 +144,22 @@ const versely_create_checkout_link = defineTool({
   name: "versely_create_checkout_link",
   description:
     "Create a Dodo Payments checkout link for a subscription plan or a credit pack (`plan_key` from " +
-    "versely_list_plans), and give it to the user to open and pay. Nothing is charged until they pay there. A credit " +
-    "pack needs an active subscription; an account that already has a plan switches with versely_change_plan " +
-    `instead. \`trial: true\` starts the web trial, ${TRIAL_OFFER}: once per account, for accounts that never ` +
-    `subscribed, while spots are open (versely_list_plans). Before creating a trial link, ${TRIAL_CONFIRM}. ` +
-    `Every other plan starts without a trial.`,
+    "versely_list_plans), and give it to the user to open and pay. Nothing is charged until they pay there. An " +
+    "account that already has a plan switches with versely_change_plan instead. " + NO_TRIAL + ".",
   inputSchema: z.object({
     plan_key: z.string().min(1).describe("The plan or credit pack `key` from versely_list_plans."),
-    trial: z
-      .boolean()
-      .optional()
-      .describe(
-        "Start the Weekly plan with the first week for $3 (`plan_key` must be `weekly`; no other plan has a trial). " +
-          `First ${TRIAL_CONFIRM}.`,
-      ),
   }),
   handler: async (input, ctx) => {
-    const data = await ctx.client.post<{ url?: string }>("/api/v1/billing/checkout", {
-      plan_key: input.plan_key,
-      ...(input.trial ? { trial: true } : {}),
-    });
+    const data = await ctx.client.post<{ url?: string }>("/api/v1/billing/checkout", { plan_key: input.plan_key });
     if (typeof data?.url !== "string" || !data.url) return jsonResult(data);
-    // A trial link charges the trial's fee, not the plan's price, and the
-    // plan's own credits come when the trial ends: say so with the link.
-    if (input.trial) {
-      const terms =
-        `This link starts the Weekly plan with the first week for $3: ${TRIAL_CHARGED_NOW}. ${TRIAL_CHARGED_NEXT}. ` +
-        `The trial's credits are added to their Versely account as soon as the payment goes through; the plan's ` +
-        `full credits come when the plan's price is charged.`;
-      return {
-        content: [
-          { type: "text", text: `Checkout link: ${data.url}\n\nGive the user this link to pay with Dodo Payments. ${terms}` },
-        ],
-        structuredContent: { plan_key: input.plan_key, url: data.url, trial: true, terms },
-      };
-    }
     return {
       content: [
         {
           type: "text",
           text:
-            `Checkout link: ${data.url}\n\nGive the user this link to pay with Dodo Payments. The plan or credits ` +
-            `are added to their Versely account as soon as the payment goes through.`,
+            `Checkout link: ${data.url}\n\nGive the user this link to pay with Dodo Payments. The price is charged ` +
+            `there, with no trial first, and the plan or credits are added to their Versely account as soon as the ` +
+            `payment goes through.`,
         },
       ],
       structuredContent: { plan_key: input.plan_key, url: data.url },

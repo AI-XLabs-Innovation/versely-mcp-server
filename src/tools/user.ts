@@ -27,7 +27,7 @@ interface PluginBlock {
 }
 
 // openai: the balance in the plugin's own terms. `trial` / `trial_offer`
-// describe the web app's trial (the first week for $3 since 2026-11-12), which
+// describe the web app's trial (none is sold since 2026-12-31), which
 // the plugin can't start and must not advertise, so they never appear here.
 /**
  * The account's plugin status: on the plugin's free trial (`free_account`:

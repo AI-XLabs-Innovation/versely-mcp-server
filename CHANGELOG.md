@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — No web trial, 20 bonus credits with a first purchase (2026-12-31)
+
+- `versely_create_checkout_link` has no `trial` input any more, and its text says that the price is charged at checkout. The backend sells no web trial since 2026-12-31.
+- `versely_list_plans` returns `first_purchase_bonus` (from `GET /billing/trial`) and no longer returns `trial_offer` / `free_trial`. It no longer says that credit packs need a plan (`credit_packs_need_active_subscription` answers that), nor describes an App Store first week for $2.99.
+- `versely_get_subscription` and `versely_skip_trial` still handle a trial that is running.
+- Full profile only: the ChatGPT and Claude catalogs have no billing tools that sell. TOOLS.md regenerated.
+
 ### Changed — Claude's endpoint asks only for the permissions its tools use (2026-12-10)
 
 Versely's consent page lists the scopes a sign-in asks for. A Claude sign-in asked for all eight, so for `/mcp/claude` the page read "Generate new media (images, video, audio, music)" and "Create UGC videos, captions, and voiceovers", for an endpoint that does neither.

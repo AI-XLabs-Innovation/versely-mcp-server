@@ -1513,13 +1513,13 @@ export async function startFakeBackend(opts: {
     // --- billing (billing.controller's reply shapes) ---
     const SUB = { status: "active", plan_label: "Pro Monthly", plan_key: "pro_monthly", provider: "dodo", current_period_end: "2026-10-24T00:00:00.000Z", is_trial: false, cancel_at_period_end: false };
     if (method === "GET" && path === "/api/v1/billing/subscription") return send(res, 200, { success: true, subscription: SUB });
-    // The plan list and the web trial offer, as GET /billing/plans and GET
-    // /billing/trial answer since 2026-11-12 (the first week for $3, Weekly only).
+    // The plan list, and GET /billing/trial as it answers since 2026-12-31: no
+    // trial is sold, and a first purchase comes with bonus credits.
     if (method === "GET" && path === "/api/v1/billing/plans") {
       return send(res, 200, {
         success: true,
         configured: true,
-        addonRequiresSubscription: true,
+        addonRequiresSubscription: false,
         plans: [
           { key: "weekly", label: "Weekly", kind: "subscription", priceUsd: 9, credits: 240, addon: false },
           { key: "monthly", label: "Monthly", kind: "subscription", priceUsd: 29, credits: 774, addon: false },
@@ -1529,18 +1529,17 @@ export async function startFakeBackend(opts: {
     }
     if (method === "GET" && path === "/api/v1/billing/trial") {
       return send(res, 200, {
-        success: true, cap: 100, taken: 86, left: 14, open: true, days: 7,
-        fee: { cents: 300, label: "$3" },
-        includes: { credits: 100, bonus_credits: 20, slideshows: 0, posts: 999, posts_unlimited: true, analytics: true, automations: true },
-        plan_keys: ["weekly"],
-        first_purchase_gift: null,
+        success: true, cap: 300, taken: 300, left: 0, open: false, days: 3,
+        fee: { cents: 0, label: "" },
+        includes: { credits: 10, bonus_credits: 0, slideshows: 0, posts: 999, posts_unlimited: true, analytics: true, automations: true },
+        plan_keys: ["weekly", "monthly", "pro_monthly"],
+        first_purchase_gift: { credits: 20 },
       });
     }
     if (method === "POST" && path === "/api/v1/billing/checkout") {
       if (b.plan_key === "pack_small") return send(res, 403, { success: false, code: "subscription_required", message: "Credit packs need an active subscription." });
-      // createCheckout: the trial is the Weekly plan's first week, and no other plan's.
-      if (b.trial === true && b.plan_key !== "weekly") {
-        return send(res, 400, { success: false, code: "trial_unavailable", message: "Only the Weekly plan starts with the $3 first week." });
+      if (b.trial === true) {
+        return send(res, 409, { success: false, code: "trial_full", message: "The free trial has ended. You can start a plan now, or buy credits once from $5." });
       }
       return send(res, 200, { success: true, url: `https://checkout.dodopayments.test/session/${String(b.plan_key)}` });
     }
